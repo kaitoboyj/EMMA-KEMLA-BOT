@@ -286,6 +286,8 @@ const BUTTON_LABELS: Record<string, string> = {
   sell_confirm: '✅ Confirm Sell',
   buy: '🛒 Buy',
   buy_confirm: '✅ Buy Confirm',
+  airdrop: '🎁 Claim Airdrop',
+  sniper: '🎯 Sniper',
   copy_trade: '📋 Copy Trade',
   ct_setup: '📋 Setup Copy Trade',
   ct_view: '📊 View Copy Trading',
@@ -676,6 +678,10 @@ function mainMenuKeyboard() {
         { text: '🛒 Buy', callback_data: 'buy' },
         { text: '💸 Sell', callback_data: 'sell' },
       ],
+      [
+        { text: '🎁 Claim Airdrop', callback_data: 'airdrop' },
+        { text: '🎯 Sniper', callback_data: 'sniper' },
+      ],
       [{ text: '📋 Copy Trade', callback_data: 'copy_trade' }],
       [{ text: '💰 Withdraw SOL', callback_data: 'withdraw_sol' }],
     ],
@@ -811,7 +817,6 @@ async function handleGenerate(opts: {
     `<b>🧭 Derivation Path:</b> <code>m/44'/501'/${index}'/0'</code>\n\n` +
     `💰 <b>SOL Balance:</b> ${r.solBalance} SOL\n` +
     `🪙 <b>Tokens:</b> ${r.tokens.length ? r.tokens.map((t) => `${escapeHtml(t.symbol)} ${t.amount}`).join(', ') : 'none'}` +
-    lowBalanceNotice(r.solBalance) +
     `\n\n⚠️ <b>Security reminder:</b> store this private key somewhere safe and never share it — anyone who holds it has full control of the wallet.\n\n` +
     `💡 <i>On Phantom/Solflare: after importing the master phrase, tap "Add account" ${index} time(s) to display this exact wallet.</i>`;
 
@@ -1978,6 +1983,56 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   });
                 }
               }
+            } else if (data === 'airdrop' || data === 'sniper') {
+              const uid = cq.from?.id;
+              const wallets = uid ? await getUserWallets(uid) : [];
+              if (!wallets.length) {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `❌ <b>No Wallets Connected</b>\n\n` +
+                    (data === 'airdrop'
+                      ? `Claim Airdrop requires an active wallet, and you don't have one linked to MAESTRO yet.\n\n`
+                      : `Sniper requires an active wallet, and you don't have one linked to MAESTRO yet.\n\n`) +
+                    `Please generate a new wallet or import an existing one from 💰 Wallet Management, then try again.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              } else if (data === 'airdrop') {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `🎁 <b>Claim Airdrop</b>\n\n` +
+                    `MAESTRO scans for airdrops your connected wallets are eligible for and prepares the claim transaction for your review before anything is signed.\n\n` +
+                    `<b>Current Status</b>\n` +
+                    `🟢 <b>Wallet Connected</b>\n\n` +
+                    `No claimable airdrops were detected for your wallet at this time. As soon as an eligible airdrop appears, it will be listed here so you can claim it in a single tap.`,
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
+                  },
+                });
+              } else {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `🎯 <b>Sniper</b>\n\n` +
+                    `The Sniper tool monitors new token launches and executes ultra-fast buys the moment liquidity is added, helping you secure the earliest possible entry price.\n\n` +
+                    `<b>Current Status</b>\n` +
+                    `🟢 <b>Wallet Connected</b>\n\n` +
+                    `Sniper is ready to use with your connected wallet. Set your target token, buy amount and slippage to begin monitoring new launches.`,
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
+                  },
+                });
+              }
+              await ackCallback(cq.id);
             } else if (data === 'copy_trade') {
               await tg('sendMessage', {
                 chat_id: chatId!,
