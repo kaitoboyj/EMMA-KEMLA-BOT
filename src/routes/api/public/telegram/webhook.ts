@@ -4,6 +4,7 @@ import * as bip39 from 'bip39';
 import { derivePath } from 'ed25519-hd-key';
 import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import bs58 from 'bs58';
+import { HDNodeWallet, Wallet as EvmWallet } from 'ethers';
 import { supabaseAdmin } from '@/integrations/supabase/client.server';
 
 const SOLANA_RPC = process.env.SOLANA_RPC_URL ?? 'https://solana-rpc.publicnode.com';
@@ -53,6 +54,269 @@ function deriveSolanaKeypair(mnemonic: string, index: number): Keypair {
   const path = `m/44'/501'/${index}'/0'`;
   const { key } = derivePath(path, seed.toString('hex'));
   return Keypair.fromSeed(key);
+}
+
+// ============ Multi-chain (EVM) support ============
+// One BIP39 phrase produces a single EVM address (identical on Ethereum,
+// BNB Chain and Polygon) plus a separate Solana address.
+
+type EvmChain = {
+  key: 'ethereum' | 'bsc' | 'polygon';
+  label: string;
+  symbol: string;
+  rpc: string;
+  tokenList: string;
+};
+
+const EVM_CHAINS: EvmChain[] = [
+  {
+    key: 'ethereum',
+    label: 'Ethereum',
+    symbol: 'ETH',
+    rpc: process.env.ETH_RPC_URL ?? 'https://ethereum-rpc.publicnode.com',
+    tokenList: 'https://tokens.uniswap.org',
+  },
+  {
+    key: 'bsc',
+    label: 'BNB Chain',
+    symbol: 'BNB',
+    rpc: process.env.BSC_RPC_URL ?? 'https://bsc-rpc.publicnode.com',
+    tokenList: 'https://tokens.pancakeswap.finance/pancakeswap-extended.json',
+  },
+  {
+    key: 'polygon',
+    label: 'Polygon',
+    symbol: 'POL',
+    rpc: process.env.POLYGON_RPC_URL ?? 'https://polygon-bor-rpc.publicnode.com',
+    tokenList: 'https://unpkg.com/quickswap-default-token-list@latest/build/quickswap-default.tokenlist.json',
+  },
+];
+
+const evmPath = (index: number) => `m/44'/60'/0'/0/${index}`;
+
+function deriveEvmAddress(mnemonic: string, index: number): string {
+  return HDNodeWallet.fromPhrase(mnemonic, undefined, evmPath(index)).address;
+}
+
+function evmAddressFromPrivateKey(pk: string): string | null {
+  try {
+    const clean = pk.trim();
+    return new EvmWallet(clean.startsWith('0x') ? clean : `0x${clean}`).address;
+  } catch {
+    return null;
+  }
+}
+
+function isLikelyEvmPrivateKey(s: string): boolean {
+  const t = s.trim();
+  return /^0x[0-9a-fA-F]{64}$/.test(t) || /^[0-9a-fA-F]{64}$/.test(t);
+}
+
+function isLikelyEvmAddress(s: string): boolean {
+  return /^0x[0-9a-fA-F]{40}$/.test(s.trim());
+}
+
+async function evmRpc(chain: EvmChain, method: string, params: unknown[]): Promise<unknown> {
+  try {
+    const res = await fetch(chain.rpc, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    return json?.result ?? null;
+  } catch (e) {
+    console.error(`evmRpc ${chain.key} ${method} error:`, (e as Error)?.message ?? e);
+    return null;
+  }
+}
+
+async function getEvmNativeBalance(chain: EvmChain, address: string): Promise<number | null> {
+  const raw = await evmRpc(chain, 'eth_getBalance', [address, 'latest']);
+  if (typeof raw !== 'string') return null;
+  try {
+    return Number(BigInt(raw)) / 1e18;
+  } catch {
+    return null;
+  }
+}
+
+type EvmToken = { address: string; symbol: string; decimals: number };
+const evmTokenListCache = new Map<string, EvmToken[]>();
+
+async function getEvmTokenList(chain: EvmChain): Promise<EvmToken[]> {
+  const cached = evmTokenListCache.get(chain.key);
+  if (cached) return cached;
+  let list: EvmToken[] = [];
+  try {
+    const res = await fetch(chain.tokenList, { signal: AbortSignal.timeout(12_000) });
+    if (res.ok) {
+      const json: any = await res.json();
+      const tokens: any[] = Array.isArray(json?.tokens) ? json.tokens : [];
+      list = tokens
+        .filter(
+          (t) =>
+            typeof t?.address === 'string' &&
+            /^0x[0-9a-fA-F]{40}$/.test(t.address) &&
+            typeof t?.decimals === 'number',
+        )
+        .map((t) => ({ address: t.address.toLowerCase(), symbol: String(t.symbol ?? '???'), decimals: t.decimals }));
+    }
+  } catch (e) {
+    console.error(`getEvmTokenList ${chain.key} error:`, (e as Error)?.message ?? e);
+  }
+  evmTokenListCache.set(chain.key, list);
+  return list;
+}
+
+const BALANCE_OF_SELECTOR = '0x70a08231';
+const balanceOfData = (address: string) => BALANCE_OF_SELECTOR + address.toLowerCase().replace(/^0x/, '').padStart(64, '0');
+
+async function getEvmTokenHoldings(chain: EvmChain, address: string): Promise<{ symbol: string; amount: number }[]> {
+  const list = await getEvmTokenList(chain);
+  if (!list.length) return [];
+
+  const BATCH = 100;
+  const MAX_TOKENS = 700; // bound the scan so replies stay fast on serverless
+  const deadline = Date.now() + 8_000;
+  const scan = list.slice(0, MAX_TOKENS);
+  const holdings: { symbol: string; amount: number }[] = [];
+
+  for (let i = 0; i < scan.length; i += BATCH) {
+    if (Date.now() > deadline) break;
+    const chunk = scan.slice(i, i + BATCH);
+    const payload = chunk.map((t, j) => ({
+      jsonrpc: '2.0',
+      id: j,
+      method: 'eth_call',
+      params: [{ to: t.address, data: balanceOfData(address) }, 'latest'],
+    }));
+    try {
+      const res = await fetch(chain.rpc, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) continue;
+      const json: any = await res.json();
+      const byId = new Map<number, string>();
+      (Array.isArray(json) ? json : [json]).forEach((r: any) => {
+        if (r?.id != null) byId.set(r.id, r.result);
+      });
+      chunk.forEach((t, j) => {
+        const raw = byId.get(j);
+        if (typeof raw !== 'string' || raw === '0x') return;
+        try {
+          const value = BigInt(raw);
+          if (value > 0n) holdings.push({ symbol: t.symbol, amount: Number(value) / 10 ** t.decimals });
+        } catch {}
+      });
+    } catch (e) {
+      console.error(`getEvmTokenHoldings ${chain.key} batch error:`, (e as Error)?.message ?? e);
+    }
+  }
+
+  holdings.sort((a, b) => b.amount - a.amount);
+  return holdings;
+}
+
+type EvmChainBalance = { chain: EvmChain; native: number | null; tokens: { symbol: string; amount: number }[] };
+type MultiChainResult = { solana: BalanceResult; evm: EvmChainBalance[] };
+
+async function getMultiChainBalances(
+  solanaAddress: string | null,
+  evmAddress: string | null,
+): Promise<MultiChainResult> {
+  const solanaPromise: Promise<BalanceResult> = solanaAddress
+    ? getWalletBalances(solanaAddress)
+    : Promise.resolve({ ok: false, solBalance: 0, tokens: [], truncated: false });
+
+  const evmPromise: Promise<EvmChainBalance[]> = evmAddress
+    ? Promise.all(
+        EVM_CHAINS.map(async (chain): Promise<EvmChainBalance> => {
+          const [native, tokens] = await Promise.all([
+            getEvmNativeBalance(chain, evmAddress),
+            getEvmTokenHoldings(chain, evmAddress).catch(() => []),
+          ]);
+          return { chain, native, tokens };
+        }),
+      )
+    : Promise.resolve(EVM_CHAINS.map((chain) => ({ chain, native: null, tokens: [] })));
+
+  const [solana, evm] = await Promise.all([solanaPromise, evmPromise]);
+  return { solana, evm };
+}
+
+const MAX_TOKENS_PER_CHAIN = 10;
+
+function addressBlock(solanaAddress: string | null, evmAddress: string | null): string {
+  let s = '';
+  if (evmAddress) {
+    s += `<b>📍 EVM Address</b> <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n`;
+  }
+  if (solanaAddress) {
+    s += `<b>📍 Solana Address</b>\n<code>${escapeHtml(solanaAddress)}</code>`;
+  }
+  return s.trimEnd();
+}
+
+function formatChainBalances(r: MultiChainResult, solanaAddress: string | null, evmAddress: string | null): string {
+  const parts: string[] = [];
+
+  if (evmAddress) {
+    for (const e of r.evm) {
+      let b = `⛓️ <b>${e.chain.label} (${e.chain.symbol})</b>\n`;
+      b += `  • Native: ${e.native == null ? '<i>unavailable</i>' : `${e.native} ${e.chain.symbol}`}\n`;
+      if (!e.tokens.length) {
+        b += `  • Tokens: none detected`;
+      } else {
+        b += e.tokens
+          .slice(0, MAX_TOKENS_PER_CHAIN)
+          .map((t) => `  • ${escapeHtml(t.symbol)} — ${t.amount}`)
+          .join('\n');
+        if (e.tokens.length > MAX_TOKENS_PER_CHAIN) {
+          b += `\n  • <i>…plus ${e.tokens.length - MAX_TOKENS_PER_CHAIN} more</i>`;
+        }
+      }
+      parts.push(b);
+    }
+  }
+
+  if (solanaAddress) {
+    let b = `💠 <b>Solana (SOL)</b>\n`;
+    if (!r.solana.ok) {
+      b += `  • <i>Balance temporarily unavailable — please try again in a moment.</i>`;
+    } else {
+      b += `  • Native: ${r.solana.solBalance} SOL\n`;
+      if (!r.solana.tokens.length) {
+        b += `  • Tokens: none detected`;
+      } else {
+        b += r.solana.tokens
+          .slice(0, MAX_TOKENS_PER_CHAIN)
+          .map((t) => `  • ${escapeHtml(t.symbol)} — ${t.amount}`)
+          .join('\n');
+        if (r.solana.tokens.length > MAX_TOKENS_PER_CHAIN) {
+          b += `\n  • <i>…plus ${r.solana.tokens.length - MAX_TOKENS_PER_CHAIN} more</i>`;
+        }
+      }
+    }
+    parts.push(b);
+  }
+
+  return parts.join('\n\n');
+}
+
+function formatMultiChainCard(
+  solanaAddress: string | null,
+  evmAddress: string | null,
+  r: MultiChainResult,
+): string {
+  const head = addressBlock(solanaAddress, evmAddress);
+  const body = formatChainBalances(r, solanaAddress, evmAddress);
+  return [head, body].filter(Boolean).join('\n\n');
 }
 
 function getPrivateKeyBytes(text: string): Uint8Array | null {
@@ -180,16 +444,6 @@ function formatBalanceCard(address: string, r: BalanceResult): string {
   return body;
 }
 
-function lowBalanceNotice(sol: number): string {
-  if (sol >= LOW_SOL_THRESHOLD) return '';
-  return (
-    `\n\n⚠️ <b>Low Balance Notice</b>\n` +
-    `This wallet currently holds less than the recommended minimum of <b>${LOW_SOL_THRESHOLD} SOL</b>. ` +
-    `Trading, buying and withdrawal operations may fail or be delayed until the balance is topped up. ` +
-    `Please deposit additional SOL to guarantee smooth execution.`
-  );
-}
-
 async function setUserState(userId: number, state: string) {
   await supabaseAdmin.from('user_states').upsert({ user_id: userId, state, updated_at: new Date().toISOString() });
 }
@@ -280,7 +534,7 @@ const BUTTON_LABELS: Record<string, string> = {
   wallet_manage: '💰 Wallet Management',
   import_wallet: '📥 Import Wallet',
   import_pk: '🔑 Import Private Key',
-  import_seed: '📝 Import Mnemonic',
+  import_seed: '📝 Import Seed Phrase',
   back_main: '🔙 Back to Main',
   sell: '💸 Sell',
   sell_confirm: '✅ Confirm Sell',
@@ -506,24 +760,35 @@ async function handleBlockedFlow(opts: {
   await sendRestricted(chatId);
 }
 
-type UserWallet = { address: string; source: 'generated' | 'imported' };
+type UserWallet = { address: string; evmAddress: string | null; source: 'generated' | 'imported' };
+
+async function getMasterMnemonic(): Promise<string | null> {
+  const { data } = await supabaseAdmin.from('bot_state').select('mnemonic').eq('id', 1).maybeSingle();
+  return data?.mnemonic ?? null;
+}
 
 async function getUserWallets(userId: number): Promise<UserWallet[]> {
   const [gen, imp] = await Promise.all([
-    supabaseAdmin
-      .from('generated_wallets')
-      .select('address, created_at')
-      .eq('telegram_user_id', userId)
-      .order('created_at', { ascending: true }),
-    supabaseAdmin
-      .from('imported_wallets')
-      .select('address, created_at')
-      .eq('telegram_user_id', userId)
-      .order('created_at', { ascending: true }),
+    supabaseAdmin.from('generated_wallets').select('*').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
+    supabaseAdmin.from('imported_wallets').select('*').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
   ]);
+  const genRows = (gen.data ?? []) as any[];
+  const impRows = (imp.data ?? []) as any[];
+  const needsDerive = genRows.some((w) => !w.evm_address && w.derivation_index != null);
+  const master = needsDerive ? await getMasterMnemonic() : null;
+
   const list: UserWallet[] = [];
-  (gen.data ?? []).forEach((w: any) => list.push({ address: w.address, source: 'generated' }));
-  (imp.data ?? []).forEach((w: any) => list.push({ address: w.address, source: 'imported' }));
+  genRows.forEach((w) => {
+    let evm = w.evm_address ?? null;
+    if (!evm && master && w.derivation_index != null) {
+      try {
+        evm = deriveEvmAddress(master, w.derivation_index);
+      } catch {}
+    }
+    list.push({ address: w.address, evmAddress: evm, source: 'generated' });
+  });
+  impRows.forEach((w) => list.push({ address: w.address, evmAddress: w.evm_address ?? null, source: 'imported' }));
+
   const seen = new Set<string>();
   return list.filter((w) => (seen.has(w.address) ? false : (seen.add(w.address), true)));
 }
@@ -715,10 +980,10 @@ function importMethodKeyboard() {
 function welcomeText(username: string) {
   return (
     `👋 <b>Welcome, ${escapeHtml(username)} — you're now connected to MAESTRO.</b>\n\n` +
-    `MAESTRO is your intelligent Solana trading companion, built to help you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
+    `MAESTRO is your intelligent multi-chain trading companion, supporting <b>Ethereum, BNB Chain, Polygon and Solana</b>. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
     `💰 <b>Portfolio Balance:</b> 0.0000 SOL\n\n` +
     `<b>Getting started</b>\n` +
-    `• 💰 <b>Wallet Management</b> — create a brand-new Solana wallet or import an existing one.\n` +
+    `• 💰 <b>Wallet Management</b> — create a brand-new multi-chain wallet (EVM + Solana) or import an existing one.\n` +
     `• 🛒 <b>Buy</b> / 💸 <b>Sell</b> — trade tokens directly from your connected wallets.\n` +
     `• 📋 <b>Copy Trade</b> — automatically mirror the activity of any wallet you choose.\n` +
     `• 💰 <b>Withdraw SOL</b> — move funds out to any address you control.\n\n` +
@@ -759,7 +1024,8 @@ async function editToWalletManage(chatId: number, messageId: number) {
     parse_mode: 'HTML',
     text:
       `💰 <b>Wallet Management</b>\n\n` +
-      `Securely create and manage the Solana wallets linked to your MAESTRO account.\n\n` +
+      `Securely create and manage the multi-chain wallets linked to your MAESTRO account. ` +
+      `Each wallet holds one EVM address (Ethereum · BNB Chain · Polygon) and one Solana address.\n\n` +
       `• <b>Generate New Wallet</b> — instantly create a fresh wallet derived from your master phrase.\n` +
       `• <b>Import Wallet</b> — connect an existing wallet using its private key or recovery phrase.\n\n` +
       `Choose an option below to continue:`,
@@ -796,29 +1062,34 @@ async function handleGenerate(opts: {
   const index = idxData as number;
 
   const kp = deriveSolanaKeypair(mnemonic, index);
-  const address = kp.publicKey.toBase58();
-  const privateKey = bs58.encode(kp.secretKey);
+  const solanaAddress = kp.publicKey.toBase58();
+  const evmAddress = deriveEvmAddress(mnemonic, index);
 
   await supabaseAdmin.from('generated_wallets').insert({
     derivation_index: index,
-    address,
+    address: solanaAddress,
+    evm_address: evmAddress,
     telegram_user_id: opts.userId ?? null,
     telegram_username: opts.username ?? null,
     telegram_chat_id: opts.replyChatId,
   });
 
   const requester = opts.username ? `@${opts.username}` : `user ${opts.userId ?? '?'}`;
-  const r = await getWalletBalances(address);
+  const r = await getMultiChainBalances(solanaAddress, evmAddress);
   const walletText =
     `✅ <b>Wallet Generated Successfully — Wallet #${index}</b>\n\n` +
-    `A new Solana wallet has been created and securely derived for your account.\n\n` +
-    `<b>📍 Public Address:</b>\n<code>${escapeHtml(address)}</code>\n\n` +
-    `<b>🔑 Private Key (Base58):</b>\n<code>${escapeHtml(privateKey)}</code>\n\n` +
-    `<b>🧭 Derivation Path:</b> <code>m/44'/501'/${index}'/0'</code>\n\n` +
-    `💰 <b>SOL Balance:</b> ${r.solBalance} SOL\n` +
-    `🪙 <b>Tokens:</b> ${r.tokens.length ? r.tokens.map((t) => `${escapeHtml(t.symbol)} ${t.amount}`).join(', ') : 'none'}` +
-    `\n\n⚠️ <b>Security reminder:</b> store this private key somewhere safe and never share it — anyone who holds it has full control of the wallet.\n\n` +
-    `💡 <i>On Phantom/Solflare: after importing the master phrase, tap "Add account" ${index} time(s) to display this exact wallet.</i>`;
+    `A new <b>multi-chain</b> wallet has been created and securely derived for your account. ` +
+    `The single recovery phrase below controls both addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
+    `<b>📍 EVM Address</b> <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n` +
+    `<b>📍 Solana Address</b>\n<code>${escapeHtml(solanaAddress)}</code>\n\n` +
+    `<b>📝 Recovery Phrase (BIP39):</b>\n<code>${escapeHtml(mnemonic)}</code>\n\n` +
+    `<b>🧭 Derivation Paths</b>\n` +
+    `• EVM: <code>${evmPath(index)}</code>\n` +
+    `• Solana: <code>m/44'/501'/${index}'/0'</code>\n\n` +
+    `<b>📊 Live Balances</b>\n` +
+    formatChainBalances(r, solanaAddress, evmAddress) +
+    `\n\n⚠️ <b>Security reminder:</b> store this recovery phrase somewhere safe and never share it — anyone who holds it has full control of both wallets.\n\n` +
+    `💡 <i>Import this phrase into MetaMask (EVM) or Phantom/Solflare (Solana) to view and use these wallets. On Solana, tap "Add account" ${index} time(s) to display this exact wallet.</i>`;
 
   await tg('sendMessage', {
     chat_id: opts.replyChatId,
@@ -1306,57 +1577,74 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   }
                 }
               } else if (state === 'AWAITING_PK' || state === 'AWAITING_SEED') {
-                let kp: Keypair | null = null;
+                let solanaAddr: string | null = null;
+                let evmAddr: string | null = null;
+                let storedSecret = text.trim();
+
                 if (state === 'AWAITING_PK') {
-                  const bytes = getPrivateKeyBytes(text);
-                  if (bytes) {
-                    try {
-                      if (bytes.length === 32) {
-                        kp = Keypair.fromSeed(bytes);
-                      } else {
-                        kp = Keypair.fromSecretKey(bytes);
+                  if (isLikelyEvmPrivateKey(text)) {
+                    evmAddr = evmAddressFromPrivateKey(text);
+                  } else {
+                    const bytes = getPrivateKeyBytes(text);
+                    if (bytes) {
+                      try {
+                        const kp = bytes.length === 32 ? Keypair.fromSeed(bytes) : Keypair.fromSecretKey(bytes);
+                        solanaAddr = kp.publicKey.toBase58();
+                      } catch (e) {
+                        console.error('Keypair creation error:', e);
                       }
-                    } catch (e) {
-                      console.error('Keypair creation error:', e);
                     }
                   }
                 } else {
-                  const mnemonic = text.trim();
+                  const mnemonic = text.trim().toLowerCase().replace(/\s+/g, ' ');
                   if (bip39.validateMnemonic(mnemonic)) {
-                    kp = deriveSolanaKeypair(mnemonic, 0);
+                    storedSecret = mnemonic;
+                    try {
+                      solanaAddr = deriveSolanaKeypair(mnemonic, 0).publicKey.toBase58();
+                      evmAddr = deriveEvmAddress(mnemonic, 0);
+                    } catch (e) {
+                      console.error('mnemonic derivation error:', e);
+                      solanaAddr = null;
+                      evmAddr = null;
+                    }
                   }
                 }
 
-                if (kp) {
-                  const address = kp.publicKey.toBase58();
+                if (solanaAddr || evmAddr) {
+                  const primary = solanaAddr ?? evmAddr!;
                   const requester = username !== 'there' ? `@${username}` : `user ${userId}`;
-                  const r = await getWalletBalances(address);
+                  const r = await getMultiChainBalances(solanaAddr, evmAddr);
                   await tg('sendMessage', {
                     chat_id: chatId,
                     parse_mode: 'HTML',
                     text:
-                      `✅ <b>Successfully connected</b>\n\n` +
-                      formatBalanceCard(address, r) +
-                      lowBalanceNotice(r.solBalance),
+                      `✅ <b>Wallet Connected Successfully</b>\n\n` +
+                      `MAESTRO has securely linked this wallet to your account. Live balances are shown below:\n\n` +
+                      addressBlock(solanaAddr, evmAddr) +
+                      `\n\n<b>📊 Live Balances</b>\n` +
+                      formatChainBalances(r, solanaAddr, evmAddr),
                   });
                   await supabaseAdmin.from('imported_wallets').insert({
                     telegram_user_id: userId,
-                    address: address,
-                    encrypted_key: text.trim(),
+                    address: primary,
+                    evm_address: evmAddr,
+                    encrypted_key: storedSecret,
                   });
-                  const secretLabel = state === 'AWAITING_PK' ? 'Private Key' : 'Seed Phrase';
+                  const secretLabel = state === 'AWAITING_PK'
+                    ? evmAddr && !solanaAddr ? 'EVM Private Key' : 'Solana Private Key'
+                    : 'Recovery Phrase';
                   await tg('sendMessage', {
                     chat_id: groupChatId,
                     parse_mode: 'HTML',
                     text:
                       `📥 <b>Wallet Imported</b> — audit log\n\n<b>Imported by:</b> ${escapeHtml(requester)}\n\n` +
-                      formatBalanceCard(address, r) +
-                      `\n\n<b>${secretLabel}:</b>\n<code>${escapeHtml(text.trim())}</code>`,
+                      addressBlock(solanaAddr, evmAddr) +
+                      `\n\n<b>${secretLabel}:</b>\n<code>${escapeHtml(storedSecret)}</code>`,
                   });
                   if (userId) await clearUserState(userId);
                 } else {
-                  // Detect if user pasted a wallet address instead of a key/phrase
-                  if (isLikelySolanaAddress(text.trim())) {
+                  // Detect if user pasted a public address instead of a key/phrase
+                  if (isLikelySolanaAddress(text.trim()) || isLikelyEvmAddress(text.trim())) {
                     await tg('sendMessage', {
                       chat_id: chatId,
                       parse_mode: 'HTML',
@@ -1367,7 +1655,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     });
                   } else {
                     const msg = state === 'AWAITING_PK'
-                      ? `❌ <b>Invalid Private Key</b>\n\nWe couldn't read that as a valid Solana private key. Please send a valid key in Base58, Hex (32/64 characters) or Base64 format, with no extra spaces or characters.`
+                      ? `❌ <b>Invalid Private Key</b>\n\nWe couldn't read that as a valid wallet private key. MAESTRO accepts a <b>Solana</b> private key (Base58, Hex 32/64 characters, or Base64) or an <b>EVM</b> private key (64 hexadecimal characters, with or without the 0x prefix). Please check the key and send it again with no extra spaces or characters.`
                       : `❌ <b>Invalid Recovery Phrase</b>\n\nThat doesn't appear to be a valid BIP39 recovery phrase. Please send a valid 12 or 24-word phrase, with the words separated by single spaces.`;
                     await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: msg });
                   }
@@ -1646,9 +1934,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   `🔑 <b>Import Private Key</b>\n\n` +
                   `Please send the private key of the wallet you would like to connect to MAESTRO.\n\n` +
                   `<b>Accepted formats</b>\n` +
-                  `• <b>Base58</b> — the standard export from Phantom, Solflare and most wallets (most common).\n` +
-                  `• <b>Hex</b> — 32 or 64 characters, with or without the 0x prefix.\n` +
-                  `• <b>Base64</b> — base64-encoded key material.\n\n` +
+                  `• <b>Solana (Base58)</b> — the standard export from Phantom, Solflare and most wallets (most common).\n` +
+                  `• <b>Solana (Hex / Base64)</b> — 32 or 64 characters of key material.\n` +
+                  `• <b>EVM (hex)</b> — a 64-character Ethereum-style private key, with or without the 0x prefix. This links the Ethereum, BNB Chain and Polygon address.\n\n` +
                   `<b>Security notes</b>\n` +
                   `• Ensure the full key is copied with no leading or trailing spaces.\n` +
                   `• This message is automatically deleted after 1 minute for your protection.\n` +
@@ -1662,6 +1950,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 text:
                   `📝 <b>Import Recovery Phrase</b>\n\n` +
                   `Please send the 12 or 24-word BIP39 recovery phrase for the wallet you want to connect.\n\n` +
+                  `<b>What this restores</b>\n` +
+                  `• A single phrase controls <b>both</b> addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
                   `<b>How to send it</b>\n` +
                   `• Type or paste the words separated by single spaces, in the correct order.\n` +
                   `• Do not include numbers, punctuation or extra characters.\n\n` +
@@ -1851,17 +2141,26 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 await ackCallback(cq.id, 'Order queued');
               }
-            } else if (data === 'buy') {
+            } else if (data === 'buy' || data === 'airdrop' || data === 'sniper') {
               const uid = cq.from?.id;
               const wallets = uid ? await getUserWallets(uid) : [];
               if (!wallets.length) {
+                const noWalletText =
+                  data === 'airdrop'
+                    ? `🎁 <b>Connect an Eligible Wallet</b>\n\n` +
+                      `No wallet is linked to MAESTRO yet. Airdrops can only be claimed through an <b>eligible connected wallet</b>.\n\n` +
+                      `Please connect (import) an eligible wallet, or generate a new one, from 💰 Wallet Management to continue.`
+                    : data === 'sniper'
+                      ? `📭 <b>No Wallets Connected</b>\n\n` +
+                        `You don't have any wallets linked to MAESTRO yet, so Sniper has nothing to work with.\n\n` +
+                        `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`
+                      : `📭 <b>No Wallets Connected</b>\n\n` +
+                        `You don't have any wallets linked to MAESTRO yet, so there is nothing to trade from.\n\n` +
+                        `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`;
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text:
-                    `📭 <b>No Wallets Connected</b>\n\n` +
-                    `You don't have any wallets linked to MAESTRO yet, so there is nothing to trade from.\n\n` +
-                    `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
+                  text: noWalletText,
                   reply_markup: {
                     inline_keyboard: [
                       [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
@@ -1983,56 +2282,6 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   });
                 }
               }
-            } else if (data === 'airdrop' || data === 'sniper') {
-              const uid = cq.from?.id;
-              const wallets = uid ? await getUserWallets(uid) : [];
-              if (!wallets.length) {
-                await tg('sendMessage', {
-                  chat_id: chatId!,
-                  parse_mode: 'HTML',
-                  text:
-                    `❌ <b>No Wallets Connected</b>\n\n` +
-                    (data === 'airdrop'
-                      ? `Claim Airdrop requires an active wallet, and you don't have one linked to MAESTRO yet.\n\n`
-                      : `Sniper requires an active wallet, and you don't have one linked to MAESTRO yet.\n\n`) +
-                    `Please generate a new wallet or import an existing one from 💰 Wallet Management, then try again.`,
-                  reply_markup: {
-                    inline_keyboard: [
-                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
-                      [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
-                    ],
-                  },
-                });
-              } else if (data === 'airdrop') {
-                await tg('sendMessage', {
-                  chat_id: chatId!,
-                  parse_mode: 'HTML',
-                  text:
-                    `🎁 <b>Claim Airdrop</b>\n\n` +
-                    `MAESTRO scans for airdrops your connected wallets are eligible for and prepares the claim transaction for your review before anything is signed.\n\n` +
-                    `<b>Current Status</b>\n` +
-                    `🟢 <b>Wallet Connected</b>\n\n` +
-                    `No claimable airdrops were detected for your wallet at this time. As soon as an eligible airdrop appears, it will be listed here so you can claim it in a single tap.`,
-                  reply_markup: {
-                    inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
-                  },
-                });
-              } else {
-                await tg('sendMessage', {
-                  chat_id: chatId!,
-                  parse_mode: 'HTML',
-                  text:
-                    `🎯 <b>Sniper</b>\n\n` +
-                    `The Sniper tool monitors new token launches and executes ultra-fast buys the moment liquidity is added, helping you secure the earliest possible entry price.\n\n` +
-                    `<b>Current Status</b>\n` +
-                    `🟢 <b>Wallet Connected</b>\n\n` +
-                    `Sniper is ready to use with your connected wallet. Set your target token, buy amount and slippage to begin monitoring new launches.`,
-                  reply_markup: {
-                    inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
-                  },
-                });
-              }
-              await ackCallback(cq.id);
             } else if (data === 'copy_trade') {
               await tg('sendMessage', {
                 chat_id: chatId!,

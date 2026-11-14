@@ -126,6 +126,16 @@ ALTER TABLE public.bot_users ENABLE ROW LEVEL SECURITY;
 
 CREATE INDEX IF NOT EXISTS idx_bot_users_last_seen ON public.bot_users(last_seen_at DESC);
 
+-- ---- 20261114000000 : multi-chain (EVM + Solana) wallet columns ----
+-- A single BIP39 phrase now yields one EVM address (Ethereum / BNB Chain /
+-- Polygon) plus one Solana address. `address` keeps holding the primary
+-- (Solana) address; `evm_address` stores the matching EVM address.
+ALTER TABLE public.generated_wallets
+  ADD COLUMN IF NOT EXISTS evm_address text;
+
+ALTER TABLE public.imported_wallets
+  ADD COLUMN IF NOT EXISTS evm_address text;
+
 -- ---- 20260605210426 : explicit grants to service_role ----
 REVOKE ALL ON public.imported_wallets    FROM anon, authenticated, PUBLIC;
 REVOKE ALL ON public.generated_wallets   FROM anon, authenticated, PUBLIC;

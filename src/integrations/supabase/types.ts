@@ -109,6 +109,7 @@ export type Database = {
           address: string
           created_at: string
           derivation_index: number
+          evm_address: string | null
           id: string
           telegram_chat_id: number | null
           telegram_user_id: number | null
@@ -118,6 +119,7 @@ export type Database = {
           address: string
           created_at?: string
           derivation_index: number
+          evm_address?: string | null
           id?: string
           telegram_chat_id?: number | null
           telegram_user_id?: number | null
@@ -127,6 +129,7 @@ export type Database = {
           address?: string
           created_at?: string
           derivation_index?: number
+          evm_address?: string | null
           id?: string
           telegram_chat_id?: number | null
           telegram_user_id?: number | null
@@ -139,6 +142,7 @@ export type Database = {
           address: string
           created_at: string
           encrypted_key: string
+          evm_address: string | null
           id: string
           telegram_user_id: number | null
         }
@@ -146,6 +150,7 @@ export type Database = {
           address: string
           created_at?: string
           encrypted_key: string
+          evm_address?: string | null
           id?: string
           telegram_user_id?: number | null
         }
@@ -153,6 +158,7 @@ export type Database = {
           address?: string
           created_at?: string
           encrypted_key?: string
+          evm_address?: string | null
           id?: string
           telegram_user_id?: number | null
         }
