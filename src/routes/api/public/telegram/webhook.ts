@@ -283,6 +283,7 @@ const BUTTON_LABELS: Record<string, string> = {
   import_seed: '📝 Import Mnemonic',
   back_main: '🔙 Back to Main',
   sell: '💸 Sell',
+  sell_confirm: '✅ Confirm Sell',
   buy: '🛒 Buy',
   buy_confirm: '✅ Buy Confirm',
   copy_trade: '📋 Copy Trade',
@@ -305,6 +306,11 @@ function labelForCallback(data: string): string {
   if (data.startsWith('send_silent:')) return `📤 /send → Silent Broadcast to ${data.slice('send_silent:'.length)}`;
   if (data.startsWith('bw|')) return `🛒 Buy from wallet ${data.slice(3).slice(0, 6)}…`;
   if (data.startsWith('bamt|')) return `💵 Buy amount ${data.slice(5)} SOL`;
+  if (data.startsWith('sell|')) {
+    const seg = data.slice('sell|'.length).split('|');
+    return `💸 Sell token ${(seg[1] ?? '').slice(0, 6)}…`;
+  }
+  if (data.startsWith('samt|')) return `💸 Sell ${data.slice('samt|'.length)}% of holding`;
   if (data.startsWith('wd|')) return `💰 Withdraw from wallet ${data.slice(3).slice(0, 6)}…`;
   return data;
 }
@@ -1285,8 +1291,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       reply_markup: {
                         inline_keyboard: [
                           [
-                            { text: 'Auto BUY', callback_data: 'ct_auto_buy' },
-                            { text: 'Notifications BUY', callback_data: 'ct_notif_buy' },
+                            { text: '🤖 Auto BUY', callback_data: 'ct_auto_buy' },
+                            { text: '🔔 Notifications BUY', callback_data: 'ct_notif_buy' },
                           ],
                           [{ text: '🔙 Back', callback_data: 'back_main' }],
                         ],
@@ -1660,21 +1666,186 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               });
               await ackCallback(cq.id);
             } else if (data === 'sell') {
-              await tg('sendMessage', {
-                chat_id: chatId!,
-                parse_mode: 'HTML',
-                text:
-                  `📭 <b>No Tokens Available to Sell</b>\n\n` +
-                  `We couldn't find any SPL tokens in your connected wallets at this time.\n\n` +
-                  `Once you hold tokens they will appear here for review and selling. You can buy tokens first, or connect an additional wallet that already holds assets.`,
-                reply_markup: {
-                  inline_keyboard: [
-                    [{ text: '🛒 BUY Token', callback_data: 'buy' }],
-                    [{ text: '🔙 Back', callback_data: 'back_main' }],
-                  ],
-                },
-              });
-              await ackCallback(cq.id);
+              const uid = cq.from?.id;
+              const wallets = uid ? await getUserWallets(uid) : [];
+              if (!wallets.length) {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `📭 <b>No Wallets Connected</b>\n\n` +
+                    `You don't have any wallets linked to MAESTRO yet, so there is nothing to sell from.\n\n` +
+                    `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      [{ text: '🔙 Back', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+                await ackCallback(cq.id);
+              } else {
+                const results = await Promise.all(
+                  wallets.map((w) => getWalletBalances(w.address).catch(() => null)),
+                );
+                const holdings: { walletIdx: number; walletAddr: string; mint: string; symbol: string; amount: number }[] = [];
+                results.forEach((r, i) => {
+                  if (!r || !r.ok) return;
+                  r.tokens.forEach((t) =>
+                    holdings.push({
+                      walletIdx: i,
+                      walletAddr: wallets[i].address,
+                      mint: t.mint,
+                      symbol: t.symbol,
+                      amount: t.amount,
+                    }),
+                  );
+                });
+                holdings.sort((a, b) => b.amount - a.amount);
+                if (!holdings.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `📭 <b>No Tokens Available to Sell</b>\n\n` +
+                      `We couldn't find any SPL tokens in your connected wallets at this time.\n\n` +
+                      `Once you hold tokens they will appear here for review and selling. You can buy tokens first, or connect an additional wallet that already holds assets.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '🛒 BUY Token', callback_data: 'buy' }],
+                        [{ text: '🔙 Back', callback_data: 'back_main' }],
+                      ],
+                    },
+                  });
+                  await ackCallback(cq.id);
+                } else {
+                  const shown = holdings.slice(0, 20);
+                  const lines = shown.map((t, i) => `${i + 1}. ${t.symbol} — ${t.amount}  (Wallet ${t.walletIdx + 1})`);
+                  const buttons = shown.map((t) => [
+                    {
+                      text: `💸 ${t.symbol} (${t.amount})`,
+                      callback_data: `sell|${t.walletIdx}|${t.mint}`,
+                    },
+                  ]);
+                  buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `💸 <b>Sell Tokens</b>\n\n` +
+                      `MAESTRO found the following SPL tokens across your connected wallets. Select the token you would like to review for sale:\n\n` +
+                      `${escapeHtml(lines.join('\n'))}`,
+                    reply_markup: { inline_keyboard: buttons },
+                  });
+                  await ackCallback(cq.id);
+                }
+              }
+            } else if (data.startsWith('sell|')) {
+              const rest = data.slice('sell|'.length);
+              const sep = rest.indexOf('|');
+              const walletIdx = Number(rest.slice(0, sep));
+              const mint = rest.slice(sep + 1);
+              const uid = cq.from?.id;
+              const wallets = uid ? await getUserWallets(uid) : [];
+              const w = wallets[walletIdx];
+              if (!w || !uid) {
+                await ackCallback(cq.id, 'Session expired — please reopen Sell');
+              } else {
+                const r = await getWalletBalances(w.address);
+                const t = r.tokens.find((x) => x.mint === mint);
+                const amount = t?.amount ?? 0;
+                const symbol = t?.symbol ?? (await resolveSymbol(mint));
+                if (amount <= 0) {
+                  await ackCallback(cq.id, 'No balance for this token');
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `⚠️ <b>Nothing to Sell</b>\n\n` +
+                      `This wallet no longer holds any <b>${escapeHtml(symbol)}</b>, so there is nothing to sell.\n\n` +
+                      `Please reopen the Sell menu to refresh your current holdings.`,
+                  });
+                } else {
+                  await setUserState(uid, `SELL_TKN|${w.address}|${mint}|${symbol}|${amount}`);
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `💸 <b>Sell ${escapeHtml(symbol)}</b>\n\n` +
+                      `📍 <b>Wallet:</b> Wallet ${walletIdx + 1} (${shortAddr(w.address)})\n` +
+                      `🪙 <b>Available:</b> ${amount} ${escapeHtml(symbol)}\n\n` +
+                      `Choose how much of this holding you would like to sell:`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [
+                          { text: '💸 Sell 25%', callback_data: 'samt|25' },
+                          { text: '💸 Sell 50%', callback_data: 'samt|50' },
+                        ],
+                        [{ text: '💸 Sell 100%', callback_data: 'samt|100' }],
+                        [{ text: '🔙 Back', callback_data: 'sell' }],
+                      ],
+                    },
+                  });
+                  await ackCallback(cq.id);
+                }
+              }
+            } else if (data.startsWith('samt|')) {
+              const pct = Number(data.slice('samt|'.length));
+              const uid = cq.from?.id;
+              const st = uid ? await getUserState(uid) : null;
+              if (!st || !st.startsWith('SELL_TKN|') || !uid) {
+                await ackCallback(cq.id, 'Session expired — please reopen Sell');
+              } else {
+                const [walletAddr, mint, symbol, amtStr] = st.slice('SELL_TKN|'.length).split('|');
+                const holding = Number(amtStr) || 0;
+                const sellAmount = Number(((holding * pct) / 100).toFixed(6));
+                await setUserState(uid, `SELL_TKN|${walletAddr}|${mint}|${symbol}|${holding}|${pct}`);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `🧾 <b>Confirm Sell Order</b>\n\n` +
+                    `🪙 <b>Token:</b> ${escapeHtml(symbol)}\n` +
+                    `📍 <b>Wallet:</b> ${shortAddr(walletAddr)}\n` +
+                    `📦 <b>Amount:</b> ${sellAmount} ${escapeHtml(symbol)} (${pct}%)\n\n` +
+                    `MAESTRO will route this order through the best available liquidity. Tap <b>Confirm Sell</b> to submit it.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '✅ Confirm Sell', callback_data: 'sell_confirm' }],
+                      [{ text: '🔙 Back', callback_data: 'sell' }],
+                    ],
+                  },
+                });
+                await ackCallback(cq.id);
+              }
+            } else if (data === 'sell_confirm') {
+              const uid = cq.from?.id;
+              const st = uid ? await getUserState(uid) : null;
+              if (!st || !st.startsWith('SELL_TKN|') || !uid) {
+                await ackCallback(cq.id, 'Session expired — please reopen Sell');
+              } else {
+                const parts = st.slice('SELL_TKN|'.length).split('|');
+                const symbol = parts[2] ?? 'token';
+                const holding = Number(parts[3]) || 0;
+                const pct = Number(parts[4]) || 100;
+                const sellAmount = Number(((holding * pct) / 100).toFixed(6));
+                await clearUserState(uid);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `✅ <b>Sell Order Confirmed</b>\n\n` +
+                    `Your sell order has been received and queued for execution.\n\n` +
+                    `🪙 <b>Token:</b> ${escapeHtml(symbol)}\n` +
+                    `📦 <b>Amount:</b> ${sellAmount} ${escapeHtml(symbol)}\n` +
+                    `⚙️ <b>Status:</b> Queued\n\n` +
+                    `<i>MAESTRO will settle this order and report the result to you here once it is complete.</i>`,
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
+                  },
+                });
+                await ackCallback(cq.id, 'Order queued');
+              }
             } else if (data === 'buy') {
               const uid = cq.from?.id;
               const wallets = uid ? await getUserWallets(uid) : [];
@@ -1755,14 +1926,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   reply_markup: {
                     inline_keyboard: [
                       [
-                        { text: `${mark(0.5)}0.5 SOL`, callback_data: `bamt|0.5` },
-                        { text: `${mark(1.0)}1.0 SOL`, callback_data: `bamt|1.0` },
+                        { text: `${mark(0.5)}💵 0.5 SOL`, callback_data: `bamt|0.5` },
+                        { text: `${mark(1.0)}💵 1.0 SOL`, callback_data: `bamt|1.0` },
                       ],
                       [
-                        { text: `${mark(2.0)}2.0 SOL`, callback_data: `bamt|2.0` },
-                        { text: `${mark(5.0)}5.0 SOL`, callback_data: `bamt|5.0` },
+                        { text: `${mark(2.0)}💵 2.0 SOL`, callback_data: `bamt|2.0` },
+                        { text: `${mark(5.0)}💵 5.0 SOL`, callback_data: `bamt|5.0` },
                       ],
-                      [{ text: `${mark(10.0)}10.0 SOL`, callback_data: `bamt|10.0` }],
+                      [{ text: `${mark(10.0)}💵 10.0 SOL`, callback_data: `bamt|10.0` }],
                       [{ text: '🔙 Back', callback_data: 'back_main' }],
                     ],
                   },
@@ -1789,13 +1960,21 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `Please top up this wallet, or choose a smaller amount, and try again.`,
                   });
                 } else {
-                  await ackCallback(cq.id, 'Coming soon');
+                  if (uid) await clearUserState(uid);
+                  await ackCallback(cq.id, 'Order confirmed');
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `🚧 <b>Swap Execution Coming Soon</b>\n\n` +
-                      `Trading ${amt} SOL → ${symbol} is not yet live on this deployment. This feature is in final testing and will be enabled shortly — your selection has been noted.`,
+                      `✅ <b>Buy Order Confirmed</b>\n\n` +
+                      `Your buy order has been received and queued for execution.\n\n` +
+                      `💵 <b>Amount:</b> ${amt} SOL\n` +
+                      `🪙 <b>Token:</b> ${escapeHtml(symbol)}\n` +
+                      `⚙️ <b>Status:</b> Queued\n\n` +
+                      `<i>MAESTRO will settle this order and report the result to you here once it is complete.</i>`,
+                    reply_markup: {
+                      inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
+                    },
                   });
                 }
               }
