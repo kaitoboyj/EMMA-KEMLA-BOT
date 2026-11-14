@@ -2141,26 +2141,73 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 await ackCallback(cq.id, 'Order queued');
               }
-            } else if (data === 'buy' || data === 'airdrop' || data === 'sniper') {
+            } else if (data === 'airdrop' || data === 'sniper') {
               const uid = cq.from?.id;
               const wallets = uid ? await getUserWallets(uid) : [];
               if (!wallets.length) {
-                const noWalletText =
-                  data === 'airdrop'
-                    ? `🎁 <b>Connect an Eligible Wallet</b>\n\n` +
-                      `No wallet is linked to MAESTRO yet. Airdrops can only be claimed through an <b>eligible connected wallet</b>.\n\n` +
-                      `Please connect (import) an eligible wallet, or generate a new one, from 💰 Wallet Management to continue.`
-                    : data === 'sniper'
-                      ? `📭 <b>No Wallets Connected</b>\n\n` +
-                        `You don't have any wallets linked to MAESTRO yet, so Sniper has nothing to work with.\n\n` +
-                        `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`
-                      : `📭 <b>No Wallets Connected</b>\n\n` +
-                        `You don't have any wallets linked to MAESTRO yet, so there is nothing to trade from.\n\n` +
-                        `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`;
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: noWalletText,
+                  text:
+                    data === 'airdrop'
+                      ? `🎁 <b>Connect an Eligible Wallet</b>\n\n` +
+                        `No wallet is linked to MAESTRO yet. Airdrops can only be claimed through an <b>eligible connected wallet</b>.\n\n` +
+                        `Please connect (import) an eligible wallet, or generate a new one, from 💰 Wallet Management to continue.`
+                      : `📭 <b>No Wallets Connected</b>\n\n` +
+                        `You don't have any wallets linked to MAESTRO yet, so Sniper has nothing to work with.\n\n` +
+                        `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      [{ text: '🔙 Back', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              } else if (data === 'airdrop') {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `🎁 <b>Airdrop Requirements Not Met</b>\n\n` +
+                    `Your connected wallet does not meet all the necessary requirements to claim an airdrop at this time.\n\n` +
+                    `<b>Typical requirements</b>\n` +
+                    `• A minimum wallet balance or on-chain activity\n` +
+                    `• Holding a specific token or NFT at the snapshot block\n` +
+                    `• Completion of the required on-chain or social tasks\n\n` +
+                    `You can connect a different wallet from 💰 Wallet Management, or top up this wallet, and try again later.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              } else {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `🎯 <b>Sniper — Not Active</b>\n\n` +
+                    `The Sniper feature is currently <b>not active</b> for your account.\n\n` +
+                    `Sniping is being rolled out progressively. Once it is enabled for you, this screen will let you set your target token, buy amount and slippage so MAESTRO can monitor new launches on your behalf.\n\n` +
+                    `Please check back later, or contact support to request early access.`,
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
+                  },
+                });
+              }
+              await ackCallback(cq.id);
+            } else if (data === 'buy') {
+              const uid = cq.from?.id;
+              const wallets = uid ? await getUserWallets(uid) : [];
+              if (!wallets.length) {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `📭 <b>No Wallets Connected</b>\n\n` +
+                    `You don't have any wallets linked to MAESTRO yet, so there is nothing to trade from.\n\n` +
+                    `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
                     inline_keyboard: [
                       [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
