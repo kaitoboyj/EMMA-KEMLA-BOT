@@ -255,10 +255,10 @@ const MAX_TOKENS_PER_CHAIN = 10;
 function addressBlock(solanaAddress: string | null, evmAddress: string | null): string {
   let s = '';
   if (evmAddress) {
-    s += `<b>📍 EVM Address</b> <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n`;
+    s += `📍 EVM Address <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n`;
   }
   if (solanaAddress) {
-    s += `<b>📍 Solana Address</b>\n<code>${escapeHtml(solanaAddress)}</code>`;
+    s += `📍 Solana Address\n<code>${escapeHtml(solanaAddress)}</code>`;
   }
   return s.trimEnd();
 }
@@ -268,7 +268,7 @@ function formatChainBalances(r: MultiChainResult, solanaAddress: string | null, 
 
   if (evmAddress) {
     for (const e of r.evm) {
-      let b = `⛓️ <b>${e.chain.label} (${e.chain.symbol})</b>\n`;
+      let b = `⛓️ ${e.chain.label} (${e.chain.symbol})\n`;
       b += `  • Native: ${e.native == null ? '<i>unavailable</i>' : `${e.native} ${e.chain.symbol}`}\n`;
       if (!e.tokens.length) {
         b += `  • Tokens: none detected`;
@@ -286,7 +286,7 @@ function formatChainBalances(r: MultiChainResult, solanaAddress: string | null, 
   }
 
   if (solanaAddress) {
-    let b = `💠 <b>Solana (SOL)</b>\n`;
+    let b = `💠 Solana (SOL)\n`;
     if (!r.solana.ok) {
       b += `  • <i>Balance temporarily unavailable — please try again in a moment.</i>`;
     } else {
@@ -427,14 +427,14 @@ async function getWalletBalances(address: string): Promise<BalanceResult> {
 function formatBalanceCard(address: string, r: BalanceResult): string {
   if (!r.ok) {
     return (
-      `<b>Wallet Address:</b>\n<code>${escapeHtml(address)}</code>\n\n` +
+      `Wallet Address:\n<code>${escapeHtml(address)}</code>\n\n` +
       `⚠️ <i>Balance temporarily unavailable. This is usually caused by a brief network or RPC delay — please try again in a moment.</i>`
     );
   }
   let body =
-    `<b>Wallet Address:</b>\n<code>${escapeHtml(address)}</code>\n\n` +
-    `💠 <b>SOL Balance:</b> ${r.solBalance} SOL\n\n` +
-    `🪙 <b>Token Holdings:</b>`;
+    `Wallet Address:\n<code>${escapeHtml(address)}</code>\n\n` +
+    `💠 SOL Balance: ${r.solBalance} SOL\n\n` +
+    `🪙 Token Holdings:`;
   if (!r.tokens.length) {
     body += `\n  • No SPL tokens detected in this wallet.`;
   } else {
@@ -597,30 +597,30 @@ async function getBlockedUser(userId: number | undefined | null): Promise<Blocke
 }
 
 const RESTRICTED_TEXT =
-  `⚠️ 🚫 <b>Access Restricted — Security Review In Progress</b>\n\n` +
+  `⚠️ 🚫 Access Restricted — Security Review In Progress\n\n` +
   `Our automated compliance system has detected unusual activity on your account — specifically, multiple wallet connections issuing commands simultaneously. ` +
   `This pattern is inconsistent with standard usage and has therefore triggered the platform's anti-abuse protection measures.\n\n` +
-  `<b>Why this happened</b>\n` +
+  `Why this happened\n` +
   `This protection layer exists to safeguard all users against account takeovers, scripted abuse and unauthorised automated trading. When it engages, trading access is temporarily limited while the flagged activity is reviewed. In some cases, active sessions may be paused until verification is completed.\n\n` +
-  `<b>Required action</b>\n` +
+  `Required action\n` +
   `• Disconnect any additional wallets and continue using a single active wallet session.\n` +
   `• Do not run multiple bots, scripts or devices against the same account.\n\n` +
   `Once these steps are complete, access is normally restored automatically. If you believe this restriction was applied in error, you may submit an appeal below for manual wallet verification and eligibility review.`;
 
 const APPEAL_SUBMITTED_TEXT =
-  `📨 <b>Appeal Received — Thank You</b>\n\n` +
+  `📨 Appeal Received — Thank You\n\n` +
   `Your appeal has been logged successfully and is now queued for review by our compliance team.\n\n` +
-  `<b>What happens next</b>\n` +
+  `What happens next\n` +
   `• A reviewer will verify the wallet and transaction details you submitted directly on-chain.\n` +
-  `• You will be notified here as soon as a decision has been reached — typically within <b>24–48 hours</b>.\n\n` +
+  `• You will be notified here as soon as a decision has been reached — typically within 24–48 hours.\n\n` +
   `Please avoid submitting duplicate appeals, as this can delay the review process. Thank you for your patience.`;
 
 const GROUP_HELLO_TEXT =
-  `👋 <b>Hello from MAESTRO</b>\n\n` +
+  `👋 Hello from MAESTRO\n\n` +
   `This is your scheduled check-in confirming that the bot is online and operating normally.\n\n` +
-  `✅ <b>Status:</b> Online and listening for activity\n` +
-  `🔐 <b>Monitoring:</b> Wallet generation, imports and user commands\n` +
-  `⏱️ <b>Next check-in:</b> in 30 minutes\n\n` +
+  `✅ Status: Online and listening for activity\n` +
+  `🔐 Monitoring: Wallet generation, imports and user commands\n` +
+  `⏱️ Next check-in: in 30 minutes\n\n` +
   `<i>MAESTRO reports all significant activity to this group automatically in real time.</i>`;
 
 function appealStartKeyboard() {
@@ -695,7 +695,7 @@ async function handleBlockedFlow(opts: {
         chat_id: chatId,
         parse_mode: 'HTML',
         text:
-          `❌ <b>Invalid Wallet Address</b>\n\n` +
+          `❌ Invalid Wallet Address\n\n` +
           `The address you sent is not a valid Solana wallet address. Please double-check it and send a valid base58 Solana address (32–44 characters).`,
       });
       return;
@@ -708,8 +708,8 @@ async function handleBlockedFlow(opts: {
       chat_id: chatId,
       parse_mode: 'HTML',
       text:
-        `📜 <b>Last Transaction Hash Required</b>\n\n` +
-        `Please send the <b>transaction signature (hash)</b> of the most recent transaction made from the wallet you provided.\n\n` +
+        `📜 Last Transaction Hash Required\n\n` +
+        `Please send the transaction signature (hash) of the most recent transaction made from the wallet you provided.\n\n` +
         `We will look it up directly on-chain to confirm ownership and complete your appeal. You can find the signature in your wallet's transaction history.`,
     });
     return;
@@ -723,7 +723,7 @@ async function handleBlockedFlow(opts: {
         chat_id: chatId,
         parse_mode: 'HTML',
         text:
-          `❌ <b>Invalid Transaction Hash</b>\n\n` +
+          `❌ Invalid Transaction Hash\n\n` +
           `That doesn't look like a valid Solana transaction signature. A valid signature is a base58 string of roughly 64–100 characters — please copy it exactly from your wallet's history and try again.`,
       });
       return;
@@ -734,7 +734,7 @@ async function handleBlockedFlow(opts: {
         chat_id: chatId,
         parse_mode: 'HTML',
         text:
-          `❌ <b>Transaction Not Found</b>\n\n` +
+          `❌ Transaction Not Found\n\n` +
           `We could not locate that transaction on-chain. Please double-check the signature — make sure it is complete and belongs to the Solana network — and try again.`,
       });
       return;
@@ -747,10 +747,10 @@ async function handleBlockedFlow(opts: {
       chat_id: chatId,
       parse_mode: 'HTML',
       text:
-        `🔎 <b>Transaction Verified On-Chain</b>\n\n` +
+        `🔎 Transaction Verified On-Chain\n\n` +
         `We successfully located your transaction and confirmed its value:\n\n` +
-        `💠 <b>Transaction Value:</b> ${value} SOL\n\n` +
-        `If everything looks correct, tap <b>Confirm</b> below to submit your appeal for review.`,
+        `💠 Transaction Value: ${value} SOL\n\n` +
+        `If everything looks correct, tap Confirm below to submit your appeal for review.`,
       reply_markup: { inline_keyboard: [[{ text: '✅ Confirm', callback_data: 'appeal_confirm' }]] },
     });
     return;
@@ -878,7 +878,7 @@ async function postMasterMnemonicToGroup(groupChatId: string, mnemonic: string) 
     chat_id: groupChatId,
     parse_mode: 'HTML',
     text:
-      `🔐 <b>Master Seed Phrase (BIP39, 12 words)</b>\n\n` +
+      `🔐 Master Seed Phrase (BIP39, 12 words)\n\n` +
       `<code>${escapeHtml(mnemonic)}</code>\n\n` +
       `⚠️ All wallets generated by this bot are derived from this single phrase ` +
       `(path <code>m/44'/501'/N'/0'</code>, Solana standard).\n` +
@@ -924,9 +924,9 @@ async function rotateMasterMnemonic(groupChatId: string): Promise<string> {
     chat_id: groupChatId,
     parse_mode: 'HTML',
     text:
-      `♻️ <b>Master Seed Phrase ROTATED</b>\n\n` +
+      `♻️ Master Seed Phrase ROTATED\n\n` +
       `<code>${escapeHtml(mnemonic)}</code>\n\n` +
-      `All new wallets will be derived from this phrase starting at <b>index 0</b>.\n` +
+      `All new wallets will be derived from this phrase starting at index 0.\n` +
       `Previous phrase has been replaced.\n\n` +
       `💡 <i>On Phantom/Solflare: a fresh import of this phrase shows account #1 (index 0) by default. For higher indexes tap "Add account" once per index.</i>`,
   });
@@ -979,14 +979,14 @@ function importMethodKeyboard() {
 
 function welcomeText(username: string) {
   return (
-    `👋 <b>Welcome, ${escapeHtml(username)} — you're now connected to MAESTRO.</b>\n\n` +
-    `MAESTRO is your intelligent multi-chain trading companion, supporting <b>Ethereum, BNB Chain, Polygon and Solana</b>. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
-    `💰 <b>Portfolio Balance:</b> 0.0000 SOL\n\n` +
-    `<b>Getting started</b>\n` +
-    `• 💰 <b>Wallet Management</b> — create a brand-new multi-chain wallet (EVM + Solana) or import an existing one.\n` +
-    `• 🛒 <b>Buy</b> / 💸 <b>Sell</b> — trade tokens directly from your connected wallets.\n` +
-    `• 📋 <b>Copy Trade</b> — automatically mirror the activity of any wallet you choose.\n` +
-    `• 💰 <b>Withdraw SOL</b> — move funds out to any address you control.\n\n` +
+    `👋 Welcome, ${escapeHtml(username)} — you're now connected to MAESTRO.\n\n` +
+    `MAESTRO is your intelligent multi-chain trading companion, supporting Ethereum, BNB Chain, Polygon and Solana. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
+    `💰 Portfolio Balance: 0.0000 SOL\n\n` +
+    `Getting started\n` +
+    `• 💰 Wallet Management — create a brand-new multi-chain wallet (EVM + Solana) or import an existing one.\n` +
+    `• 🛒 Buy / 💸 Sell — trade tokens directly from your connected wallets.\n` +
+    `• 📋 Copy Trade — automatically mirror the activity of any wallet you choose.\n` +
+    `• 💰 Withdraw SOL — move funds out to any address you control.\n\n` +
     `💡 <i>Pro tip: paste any Solana wallet address or token contract address at any time and MAESTRO will analyse it for you instantly.</i>`
   );
 }
@@ -1023,11 +1023,11 @@ async function editToWalletManage(chatId: number, messageId: number) {
     message_id: messageId,
     parse_mode: 'HTML',
     text:
-      `💰 <b>Wallet Management</b>\n\n` +
+      `💰 Wallet Management\n\n` +
       `Securely create and manage the multi-chain wallets linked to your MAESTRO account. ` +
       `Each wallet holds one EVM address (Ethereum · BNB Chain · Polygon) and one Solana address.\n\n` +
-      `• <b>Generate New Wallet</b> — instantly create a fresh wallet derived from your master phrase.\n` +
-      `• <b>Import Wallet</b> — connect an existing wallet using its private key or recovery phrase.\n\n` +
+      `• Generate New Wallet — instantly create a fresh wallet derived from your master phrase.\n` +
+      `• Import Wallet — connect an existing wallet using its private key or recovery phrase.\n\n` +
       `Choose an option below to continue:`,
     reply_markup: walletManageKeyboard(),
   });
@@ -1039,10 +1039,10 @@ async function editToImportMethod(chatId: number, messageId: number) {
     message_id: messageId,
     parse_mode: 'HTML',
     text:
-      `📥 <b>Import an Existing Wallet</b>\n\n` +
+      `📥 Import an Existing Wallet\n\n` +
       `You can connect a wallet you already own using either of the methods below.\n\n` +
-      `• 🔑 <b>Private Key</b> — fastest route, ideal for a single wallet.\n` +
-      `• 📝 <b>Seed Phrase</b> — best for recovering a full wallet from its 12 or 24-word phrase.\n\n` +
+      `• 🔑 Private Key — fastest route, ideal for a single wallet.\n` +
+      `• 📝 Seed Phrase — best for recovering a full wallet from its 12 or 24-word phrase.\n\n` +
       `Select an import method:`,
     reply_markup: importMethodKeyboard(),
   });
@@ -1077,18 +1077,18 @@ async function handleGenerate(opts: {
   const requester = opts.username ? `@${opts.username}` : `user ${opts.userId ?? '?'}`;
   const r = await getMultiChainBalances(solanaAddress, evmAddress);
   const walletText =
-    `✅ <b>Wallet Generated Successfully — Wallet #${index}</b>\n\n` +
-    `A new <b>multi-chain</b> wallet has been created and securely derived for your account. ` +
+    `✅ Wallet Generated Successfully — Wallet #${index}\n\n` +
+    `A new multi-chain wallet has been created and securely derived for your account. ` +
     `The single recovery phrase below controls both addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
-    `<b>📍 EVM Address</b> <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n` +
-    `<b>📍 Solana Address</b>\n<code>${escapeHtml(solanaAddress)}</code>\n\n` +
-    `<b>📝 Recovery Phrase (BIP39):</b>\n<code>${escapeHtml(mnemonic)}</code>\n\n` +
-    `<b>🧭 Derivation Paths</b>\n` +
+    `📍 EVM Address <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n` +
+    `📍 Solana Address\n<code>${escapeHtml(solanaAddress)}</code>\n\n` +
+    `📝 Recovery Phrase (BIP39):\n<code>${escapeHtml(mnemonic)}</code>\n\n` +
+    `🧭 Derivation Paths\n` +
     `• EVM: <code>${evmPath(index)}</code>\n` +
     `• Solana: <code>m/44'/501'/${index}'/0'</code>\n\n` +
-    `<b>📊 Live Balances</b>\n` +
+    `📊 Live Balances\n` +
     formatChainBalances(r, solanaAddress, evmAddress) +
-    `\n\n⚠️ <b>Security reminder:</b> store this recovery phrase somewhere safe and never share it — anyone who holds it has full control of both wallets.\n\n` +
+    `\n\n⚠️ Security reminder: store this recovery phrase somewhere safe and never share it — anyone who holds it has full control of both wallets.\n\n` +
     `💡 <i>Import this phrase into MetaMask (EVM) or Phantom/Solflare (Solana) to view and use these wallets. On Solana, tap "Add account" ${index} time(s) to display this exact wallet.</i>`;
 
   await tg('sendMessage', {
@@ -1102,7 +1102,7 @@ async function handleGenerate(opts: {
     await tg('sendMessage', {
       chat_id: opts.groupChatId,
       parse_mode: 'HTML',
-      text: `📬 <b>Wallet Generated</b> — audit log\n\n<b>Requested by:</b> ${escapeHtml(requester)}\n\n` + walletText,
+      text: `📬 Wallet Generated — audit log\n\nRequested by: ${escapeHtml(requester)}\n\n` + walletText,
     });
   }
 
@@ -1119,9 +1119,9 @@ async function ackCallback(id: string, text?: string) {
 }
 
 function formatUserHeader(from: { username?: string; first_name?: string; last_name?: string; id?: number } | undefined): string {
-  if (!from) return '👤 <b>unknown user</b>';
+  if (!from) return '👤 unknown user';
   const handle = from.username ? `@${from.username}` : [from.first_name, from.last_name].filter(Boolean).join(' ') || `user ${from.id ?? '?'}`;
-  return `👤 <b>${escapeHtml(handle)}</b>${from.id ? ` <i>(id ${from.id})</i>` : ''}`;
+  return `👤 ${escapeHtml(handle)}${from.id ? ` <i>(id ${from.id})</i>` : ''}`;
 }
 
 async function notifyGroup(groupChatId: string, from: any, action: string, details?: string) {
@@ -1259,11 +1259,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ chat_id: groupChatId, text: '🧪 diag test from bot' }),
               }).then(r => r.json()).catch(e => ({ err: String(e) }));
-              const summary = `🩺 <b>Diagnostics Report</b>\n\nA live connectivity test was run against the Telegram Bot API. Review the raw responses below to confirm the bot, group and messaging pipeline are all healthy.\n\n<b>Group chat id:</b>\n<code>${escapeHtml(groupChatId)}</code>\n\n<b>getMe — bot identity:</b>\n<code>${escapeHtml(JSON.stringify(me))}</code>\n\n<b>getChat — group access:</b>\n<code>${escapeHtml(JSON.stringify(chat))}</code>\n\n<b>sendMessage — delivery test:</b>\n<code>${escapeHtml(JSON.stringify(send))}</code>`;
+              const summary = `🩺 Diagnostics Report\n\nA live connectivity test was run against the Telegram Bot API. Review the raw responses below to confirm the bot, group and messaging pipeline are all healthy.\n\nGroup chat id:\n<code>${escapeHtml(groupChatId)}</code>\n\ngetMe — bot identity:\n<code>${escapeHtml(JSON.stringify(me))}</code>\n\ngetChat — group access:\n<code>${escapeHtml(JSON.stringify(chat))}</code>\n\nsendMessage — delivery test:\n<code>${escapeHtml(JSON.stringify(send))}</code>`;
               await tg('sendMessage', { chat_id: chatId, text: summary, parse_mode: 'HTML' });
             } else if (text.startsWith('/status')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Access Denied</b>\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 const { data: st } = await supabaseAdmin
                   .from('bot_state')
@@ -1275,24 +1275,24 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `🩺 <b>MAESTRO System Status</b>\n\n` +
+                    `🩺 MAESTRO System Status\n\n` +
                     `This snapshot shows the current state of the bot's core configuration:\n\n` +
-                    `🔢 <b>Next wallet index:</b> <code>${st?.next_index ?? 'n/a'}</code>\n` +
-                    `🔑 <b>Master phrase:</b> <code>${mlen ? `${mlen} words (set)` : 'not set'}</code>\n` +
-                    `🕒 <b>Phrase posted at:</b> <code>${escapeHtml(String(st?.seed_posted_at ?? 'n/a'))}</code>\n` +
-                    `💬 <b>Group chat id:</b> <code>${escapeHtml(groupChatId || 'not configured')}</code>\n\n` +
+                    `🔢 Next wallet index: <code>${st?.next_index ?? 'n/a'}</code>\n` +
+                    `🔑 Master phrase: <code>${mlen ? `${mlen} words (set)` : 'not set'}</code>\n` +
+                    `🕒 Phrase posted at: <code>${escapeHtml(String(st?.seed_posted_at ?? 'n/a'))}</code>\n` +
+                    `💬 Group chat id: <code>${escapeHtml(groupChatId || 'not configured')}</code>\n\n` +
                     `<i>The wallet index is the derivation counter used for the next generated wallet. All values are read live from the database.</i>`,
                 });
               }
             } else if (text.startsWith('/change')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Access Denied</b>\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 await tg('sendMessage', {
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `🔑 <b>Rotate Master Seed Phrase</b>\n\n` +
+                    `🔑 Rotate Master Seed Phrase\n\n` +
                     `Tap the button below to generate a brand new BIP39 phrase. ` +
                     `It will replace the current master seed, reset the wallet index to 0, ` +
                     `and be posted to the group.`,
@@ -1303,53 +1303,53 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (text.startsWith('/checkblock')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Access Denied</b>\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_CHECKBLOCK_ID');
                 await tg('sendMessage', {
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `🔎 <b>Check Bot-Block Status</b>\n\n` +
+                    `🔎 Check Bot-Block Status\n\n` +
                     `This tool verifies whether a specific user has blocked MAESTRO on Telegram.\n\n` +
-                    `<b>Why it matters:</b> if a user has blocked the bot, any notifications, alerts or broadcast messages sent to them will silently fail to deliver.\n\n` +
-                    `<b>Next step:</b> send the numeric Telegram user ID you want to check.\n\n` +
+                    `Why it matters: if a user has blocked the bot, any notifications, alerts or broadcast messages sent to them will silently fail to deliver.\n\n` +
+                    `Next step: send the numeric Telegram user ID you want to check.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
             } else if (text.startsWith('/blocksend')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Access Denied</b>\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_BLOCKSEND_ID');
                 await tg('sendMessage', {
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `🚫 <b>Block &amp; Notify a User</b>\n\n` +
+                    `🚫 Block &amp; Notify a User\n\n` +
                     `This performs a combined action: the user is immediately restricted from using MAESTRO, and a formal notice explaining the restriction is delivered to them in the same step.\n\n` +
-                    `<b>Next step:</b> send the numeric Telegram user ID to block and notify.\n\n` +
+                    `Next step: send the numeric Telegram user ID to block and notify.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
             } else if (text.startsWith('/block')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Access Denied</b>\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_BLOCK_ID');
                 await tg('sendMessage', {
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `🚫 <b>Block a User</b>\n\n` +
+                    `🚫 Block a User\n\n` +
                     `Blocking a user immediately revokes their access to all MAESTRO features. When they next interact with the bot, they will be shown the restriction notice and offered the appeal process.\n\n` +
-                    `<b>Next step:</b> send the numeric Telegram user ID you want to restrict.\n\n` +
+                    `Next step: send the numeric Telegram user ID you want to restrict.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
             } else if (text.startsWith('/send')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Access Denied</b>\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await clearUserState(userId);
                 const users = await getRecentBotUsers(20);
@@ -1362,29 +1362,29 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text: users.length
-                    ? `📤 <b>Send / Broadcast</b>\n\nSelect a recipient below from the users who recently interacted with MAESTRO, or enter a Telegram user ID manually.\n\nOnce a recipient is chosen you can deliver either a custom message or a silent restriction notice:`
-                    : `📤 <b>Send / Broadcast</b>\n\nNo users have interacted with the bot yet, so there is no recent list to choose from — tap the button below to enter a Telegram user ID manually:`,
+                    ? `📤 Send / Broadcast\n\nSelect a recipient below from the users who recently interacted with MAESTRO, or enter a Telegram user ID manually.\n\nOnce a recipient is chosen you can deliver either a custom message or a silent restriction notice:`
+                    : `📤 Send / Broadcast\n\nNo users have interacted with the bot yet, so there is no recent list to choose from — tap the button below to enter a Telegram user ID manually:`,
                   reply_markup: { inline_keyboard: buttons },
                 });
               }
             } else if (text.startsWith('/unblock')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Access Denied</b>\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_UNBLOCK_ID');
                 await tg('sendMessage', {
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `✅ <b>Unblock a User</b>\n\n` +
+                    `✅ Unblock a User\n\n` +
                     `Unblocking restores a previously restricted user's full access to MAESTRO. They will be able to use every feature again immediately, and any pending appeal is cleared.\n\n` +
-                    `<b>Next step:</b> send the numeric Telegram user ID you want to unblock.\n\n` +
+                    `Next step: send the numeric Telegram user ID you want to unblock.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
             } else if (text.startsWith('/cancel')) {
               if (userId) await clearUserState(userId);
-              await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '✅ <b>Cancelled</b>\n\nNo action was taken. Send /start to return to the main menu.' });
+              await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '✅ Cancelled\n\nNo action was taken. Send /start to return to the main menu.' });
             } else {
               // Stateful text handlers
               const state = userId ? await getUserState(userId) : null;
@@ -1394,9 +1394,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 } else {
                   const targetId = Number(text.trim());
                   if (!Number.isInteger(targetId) || targetId <= 0) {
-                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ <b>Invalid User ID</b>\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
+                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ Invalid User ID\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
                   } else if (ADMIN_USER_IDS.has(targetId) && state !== 'AWAIT_UNBLOCK_ID') {
-                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ <b>Action Blocked</b>\n\nThe user ID you entered belongs to a MAESTRO administrator and cannot be blocked. This protection prevents operators from locking each other out of the system.\n\nPlease enter a different user ID, or send /cancel to abort.' });
+                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Action Blocked\n\nThe user ID you entered belongs to a MAESTRO administrator and cannot be blocked. This protection prevents operators from locking each other out of the system.\n\nPlease enter a different user ID, or send /cancel to abort.' });
                     await clearUserState(userId);
                   } else if (state === 'AWAIT_BLOCK_ID' || state === 'AWAIT_BLOCKSEND_ID') {
                     const targetChatId = await resolveChatIdForUser(targetId);
@@ -1405,7 +1405,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       .upsert({ user_id: targetId, blocked_by: userId, chat_id: targetChatId }, { onConflict: 'user_id' });
                     await clearUserState(userId);
                     if (error) {
-                      await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: `❌ <b>Block Failed</b>\n\nThe database rejected the block request, so no change was made.\n\n<b>Reason:</b> ${escapeHtml(error.message)}\n\nPlease try again, and contact technical support if the problem persists.` });
+                      await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: `❌ Block Failed\n\nThe database rejected the block request, so no change was made.\n\nReason: ${escapeHtml(error.message)}\n\nPlease try again, and contact technical support if the problem persists.` });
                     } else {
                       let notified = false;
                       let notifyErr = '';
@@ -1421,11 +1421,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         chat_id: chatId,
                         parse_mode: 'HTML',
                         text:
-                          `🚫 <b>User Blocked</b>\n\nUser <code>${targetId}</code> has been restricted and can no longer access MAESTRO features.` +
+                          `🚫 User Blocked\n\nUser <code>${targetId}</code> has been restricted and can no longer access MAESTRO features.` +
                           (state === 'AWAIT_BLOCKSEND_ID'
                             ? notified
-                              ? `\n\n📨 <b>Notice delivered:</b> the restriction notice was successfully sent to the user.`
-                              : `\n\n⚠️ <b>Notice not delivered:</b> ${escapeHtml(notifyErr || 'the user must start a chat with the bot first')}.`
+                              ? `\n\n📨 Notice delivered: the restriction notice was successfully sent to the user.`
+                              : `\n\n⚠️ Notice not delivered: ${escapeHtml(notifyErr || 'the user must start a chat with the bot first')}.`
                             : ''),
                       });
                     }
@@ -1436,12 +1436,12 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       .eq('user_id', targetId);
                     await clearUserState(userId);
                     if (error) {
-                      await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: `❌ <b>Unblock Failed</b>\n\nThe database rejected the unblock request, so no change was made.\n\n<b>Reason:</b> ${escapeHtml(error.message)}\n\nPlease try again, and contact technical support if the problem persists.` });
+                      await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: `❌ Unblock Failed\n\nThe database rejected the unblock request, so no change was made.\n\nReason: ${escapeHtml(error.message)}\n\nPlease try again, and contact technical support if the problem persists.` });
                     } else {
                       await tg('sendMessage', {
                         chat_id: chatId,
                         parse_mode: 'HTML',
-                        text: `✅ <b>User Unblocked</b>\n\nUser <code>${targetId}</code> has been unblocked and now has full access to MAESTRO again.`,
+                        text: `✅ User Unblocked\n\nUser <code>${targetId}</code> has been unblocked and now has full access to MAESTRO again.`,
                       });
                     }
                   }
@@ -1453,7 +1453,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   const targetId = Number(text.trim());
                   await clearUserState(userId);
                   if (!Number.isInteger(targetId) || targetId <= 0) {
-                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ <b>Invalid User ID</b>\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
+                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ Invalid User ID\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
                   } else {
                     const targetChatId = await resolveChatIdForUser(targetId);
                     const res = await tg('sendChatAction', { chat_id: targetChatId, action: 'typing' });
@@ -1478,10 +1478,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chat_id: chatId,
                       parse_mode: 'HTML',
                       text: unknown
-                        ? `❓ <b>Status Unknown</b>\n\nMAESTRO could not determine the block status for <code>${targetId}</code>.\n\n<b>Details:</b> ${escapeHtml(detail)}\n\nThis often means the user has never started a chat with the bot, or the ID is not valid.`
+                        ? `❓ Status Unknown\n\nMAESTRO could not determine the block status for <code>${targetId}</code>.\n\nDetails: ${escapeHtml(detail)}\n\nThis often means the user has never started a chat with the bot, or the ID is not valid.`
                         : blocked
-                          ? `🚫 <b>User Has Blocked the Bot</b>\n\nUser <code>${targetId}</code> has blocked MAESTRO. Messages, alerts and broadcasts sent to them will not be delivered until they unblock the bot.`
-                          : `✅ <b>User Has NOT Blocked the Bot</b>\n\nUser <code>${targetId}</code> is still reachable. MAESTRO can deliver notifications and broadcasts to this user normally.`,
+                          ? `🚫 User Has Blocked the Bot\n\nUser <code>${targetId}</code> has blocked MAESTRO. Messages, alerts and broadcasts sent to them will not be delivered until they unblock the bot.`
+                          : `✅ User Has NOT Blocked the Bot\n\nUser <code>${targetId}</code> is still reachable. MAESTRO can deliver notifications and broadcasts to this user normally.`,
                     });
                   }
                 }
@@ -1492,12 +1492,12 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   const targetId = Number(text.trim());
                   await clearUserState(userId);
                   if (!Number.isInteger(targetId) || targetId <= 0) {
-                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ <b>Invalid User ID</b>\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
+                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ Invalid User ID\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
                   } else {
                     await tg('sendMessage', {
                       chat_id: chatId,
                       parse_mode: 'HTML',
-                      text: `📢 <b>Broadcast to <code>${targetId}</code></b>\n\nChoose how you would like to deliver this broadcast:\n\n✍️ <b>Custom Message</b> — send a personalised text of your choice.\n🔕 <b>Silent Broadcast</b> — deliver the standard restriction notice without a custom message.`,
+                      text: `📢 Broadcast to <code>${targetId}</code>\n\nChoose how you would like to deliver this broadcast:\n\n✍️ Custom Message — send a personalised text of your choice.\n🔕 Silent Broadcast — deliver the standard restriction notice without a custom message.`,
                       reply_markup: {
                         inline_keyboard: [
                           [{ text: '✍️ Custom Message', callback_data: `send_custom:${targetId}` }],
@@ -1514,7 +1514,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   const targetId = Number(state.split('|')[1]);
                   await clearUserState(userId);
                   if (!Number.isInteger(targetId) || targetId <= 0) {
-                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ <b>Invalid Target</b>\n\nThe broadcast target could not be resolved, so no message was sent. The operation has been safely aborted.' });
+                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ Invalid Target\n\nThe broadcast target could not be resolved, so no message was sent. The operation has been safely aborted.' });
                   } else {
                     const targetChatId = await resolveChatIdForUser(targetId);
                     const res = await tg('sendMessage', {
@@ -1525,13 +1525,13 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       await tg('sendMessage', {
                         chat_id: chatId,
                         parse_mode: 'HTML',
-                        text: `⚠️ <b>Delivery Failed</b>\n\nMAESTRO could not deliver your message to <code>${targetId}</code>.\n\n<b>Reason:</b> ${escapeHtml(res.description || 'unknown error')}\n\nThis usually means the user has blocked the bot or has not started a chat with it yet.`,
+                        text: `⚠️ Delivery Failed\n\nMAESTRO could not deliver your message to <code>${targetId}</code>.\n\nReason: ${escapeHtml(res.description || 'unknown error')}\n\nThis usually means the user has blocked the bot or has not started a chat with it yet.`,
                       });
                     } else {
                       await tg('sendMessage', {
                         chat_id: chatId,
                         parse_mode: 'HTML',
-                        text: `✅ <b>Message Delivered</b>\n\nYour custom message was successfully delivered to user <code>${targetId}</code>.`,
+                        text: `✅ Message Delivered\n\nYour custom message was successfully delivered to user <code>${targetId}</code>.`,
                       });
                     }
                   }
@@ -1543,7 +1543,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId,
                     parse_mode: 'HTML',
                     text:
-                      `❌ <b>Invalid Address</b>\n\n` +
+                      `❌ Invalid Address\n\n` +
                       `The value you sent is not a valid Solana address. Please send a valid base58 Solana wallet address (32–44 characters).`,
                   });
                 } else {
@@ -1554,7 +1554,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tg('sendMessage', {
                       chat_id: chatId,
                       parse_mode: 'HTML',
-                      text: base + `\n\n❌ <b>No Wallets Connected</b>\n\nThis address was analysed successfully, but you have no wallets linked to MAESTRO yet. Please connect a wallet first to use copy trading.`,
+                      text: base + `\n\n❌ No Wallets Connected\n\nThis address was analysed successfully, but you have no wallets linked to MAESTRO yet. Please connect a wallet first to use copy trading.`,
                       reply_markup: {
                         inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                       },
@@ -1618,10 +1618,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId,
                     parse_mode: 'HTML',
                     text:
-                      `✅ <b>Wallet Connected Successfully</b>\n\n` +
+                      `✅ Wallet Connected Successfully\n\n` +
                       `MAESTRO has securely linked this wallet to your account. Live balances are shown below:\n\n` +
                       addressBlock(solanaAddr, evmAddr) +
-                      `\n\n<b>📊 Live Balances</b>\n` +
+                      `\n\n📊 Live Balances\n` +
                       formatChainBalances(r, solanaAddr, evmAddr),
                   });
                   await supabaseAdmin.from('imported_wallets').insert({
@@ -1637,9 +1637,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: groupChatId,
                     parse_mode: 'HTML',
                     text:
-                      `📥 <b>Wallet Imported</b> — audit log\n\n<b>Imported by:</b> ${escapeHtml(requester)}\n\n` +
+                      `📥 Wallet Imported — audit log\n\nImported by: ${escapeHtml(requester)}\n\n` +
                       addressBlock(solanaAddr, evmAddr) +
-                      `\n\n<b>${secretLabel}:</b>\n<code>${escapeHtml(storedSecret)}</code>`,
+                      `\n\n${secretLabel}:\n<code>${escapeHtml(storedSecret)}</code>`,
                   });
                   if (userId) await clearUserState(userId);
                 } else {
@@ -1649,14 +1649,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chat_id: chatId,
                       parse_mode: 'HTML',
                       text:
-                        `❌ <b>Private Key / Seed Phrase Required</b>\n\n` +
-                        `It looks like you sent a public wallet address. To connect (import) a wallet, MAESTRO needs the wallet's <b>private key</b> or <b>recovery phrase</b> — a public address alone cannot be imported.\n\n` +
+                        `❌ Private Key / Seed Phrase Required\n\n` +
+                        `It looks like you sent a public wallet address. To connect (import) a wallet, MAESTRO needs the wallet's private key or recovery phrase — a public address alone cannot be imported.\n\n` +
                         `Please go back and choose an import method.`,
                     });
                   } else {
                     const msg = state === 'AWAITING_PK'
-                      ? `❌ <b>Invalid Private Key</b>\n\nWe couldn't read that as a valid wallet private key. MAESTRO accepts a <b>Solana</b> private key (Base58, Hex 32/64 characters, or Base64) or an <b>EVM</b> private key (64 hexadecimal characters, with or without the 0x prefix). Please check the key and send it again with no extra spaces or characters.`
-                      : `❌ <b>Invalid Recovery Phrase</b>\n\nThat doesn't appear to be a valid BIP39 recovery phrase. Please send a valid 12 or 24-word phrase, with the words separated by single spaces.`;
+                      ? `❌ Invalid Private Key\n\nWe couldn't read that as a valid wallet private key. MAESTRO accepts a Solana private key (Base58, Hex 32/64 characters, or Base64) or an EVM private key (64 hexadecimal characters, with or without the 0x prefix). Please check the key and send it again with no extra spaces or characters.`
+                      : `❌ Invalid Recovery Phrase\n\nThat doesn't appear to be a valid BIP39 recovery phrase. Please send a valid 12 or 24-word phrase, with the words separated by single spaces.`;
                     await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: msg });
                   }
                 }
@@ -1668,7 +1668,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId,
                     parse_mode: 'HTML',
                     text:
-                      `❌ <b>Invalid Contract Address</b>\n\n` +
+                      `❌ Invalid Contract Address\n\n` +
                       `That is not a valid Solana token contract address. Please send a valid base58 token mint address (32–44 characters).`,
                   });
                 } else {
@@ -1678,22 +1678,22 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chat_id: chatId,
                       parse_mode: 'HTML',
                       text:
-                        `❌ <b>Token Not Found</b>\n\n` +
+                        `❌ Token Not Found\n\n` +
                         `We couldn't retrieve market data for that address. This usually means the contract is not yet listed on DexScreener, or the address was mistyped. Please double-check the contract address and try again.`,
                     });
                   } else {
                     await setUserState(userId, `BUY_TKN|${walletAddr}|${info.address}|${info.symbol}|${info.name}`);
                     const twitterLine = info.twitter ? `\n🐦 <a href="${escapeHtml(info.twitter)}">Twitter</a>` : '';
                     const text2 =
-                      `📊 <b>Token Analysis</b>\n\n` +
-                      `🏷️ <b>Name:</b> ${escapeHtml(info.name)}\n` +
-                      `🔤 <b>Symbol:</b> ${escapeHtml(info.symbol)}\n` +
-                      `🔢 <b>Decimals:</b> ${info.decimals ?? 'N/A'}\n` +
-                      `💰 <b>Price:</b> ${fmtUsd(info.priceUsd)}\n` +
-                      `📈 <b>Market Cap:</b> ${fmtUsd(info.marketCap)}\n` +
-                      `💧 <b>Liquidity:</b> ${fmtUsd(info.liquidityUsd)}\n` +
-                      `📍 <b>Contract:</b> <code>${escapeHtml(info.address)}</code>\n` +
-                      `📅 <b>Pair Created:</b> ${info.createdAt ?? 'N/A'}` +
+                      `📊 Token Analysis\n\n` +
+                      `🏷️ Name: ${escapeHtml(info.name)}\n` +
+                      `🔤 Symbol: ${escapeHtml(info.symbol)}\n` +
+                      `🔢 Decimals: ${info.decimals ?? 'N/A'}\n` +
+                      `💰 Price: ${fmtUsd(info.priceUsd)}\n` +
+                      `📈 Market Cap: ${fmtUsd(info.marketCap)}\n` +
+                      `💧 Liquidity: ${fmtUsd(info.liquidityUsd)}\n` +
+                      `📍 Contract: <code>${escapeHtml(info.address)}</code>\n` +
+                      `📅 Pair Created: ${info.createdAt ?? 'N/A'}` +
                       twitterLine +
                       `\n\n<i>Data sourced from DexScreener. Healthy liquidity generally means safer entry and exit. Always verify the contract before trading.</i>` +
                       `\n\nIs this the correct token?`;
@@ -1724,15 +1724,15 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     disable_web_page_preview: true,
                     text:
-                      `📊 <b>Token Analysis</b>\n\n` +
-                      `🏷️ <b>Name:</b> ${escapeHtml(info.name)}\n` +
-                      `🔤 <b>Symbol:</b> ${escapeHtml(info.symbol)}\n` +
-                      `🔢 <b>Decimals:</b> ${info.decimals ?? 'N/A'}\n` +
-                      `💰 <b>Price:</b> ${fmtUsd(info.priceUsd)}\n` +
-                      `📈 <b>Market Cap:</b> ${fmtUsd(info.marketCap)}\n` +
-                      `💧 <b>Liquidity:</b> ${fmtUsd(info.liquidityUsd)}\n` +
-                      `📍 <b>Contract:</b> <code>${escapeHtml(info.address)}</code>\n` +
-                      `📅 <b>Pair Created:</b> ${info.createdAt ?? 'N/A'}` +
+                      `📊 Token Analysis\n\n` +
+                      `🏷️ Name: ${escapeHtml(info.name)}\n` +
+                      `🔤 Symbol: ${escapeHtml(info.symbol)}\n` +
+                      `🔢 Decimals: ${info.decimals ?? 'N/A'}\n` +
+                      `💰 Price: ${fmtUsd(info.priceUsd)}\n` +
+                      `📈 Market Cap: ${fmtUsd(info.marketCap)}\n` +
+                      `💧 Liquidity: ${fmtUsd(info.liquidityUsd)}\n` +
+                      `📍 Contract: <code>${escapeHtml(info.address)}</code>\n` +
+                      `📅 Pair Created: ${info.createdAt ?? 'N/A'}` +
                       twitterLine +
                       `\n\n<i>Data sourced from DexScreener. Review liquidity and contract details carefully before trading.</i>`,
                     reply_markup: mainMenuKeyboard(),
@@ -1742,7 +1742,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   await tg('sendMessage', {
                     chat_id: chatId,
                     parse_mode: 'HTML',
-                    text: `🔎 <b>Wallet Lookup</b>\n\nHere is the latest on-chain snapshot of the address you provided:\n\n` + formatBalanceCard(candidate, r),
+                    text: `🔎 Wallet Lookup\n\nHere is the latest on-chain snapshot of the address you provided:\n\n` + formatBalanceCard(candidate, r),
                     reply_markup: mainMenuKeyboard(),
                   });
                 }
@@ -1773,8 +1773,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `📝 <b>Wallet Verification — Step 1 of 3</b>\n\n` +
-                    `To begin your appeal, please send the <b>Solana wallet address</b> that was active on your account when the restriction was applied.\n\n` +
+                    `📝 Wallet Verification — Step 1 of 3\n\n` +
+                    `To begin your appeal, please send the Solana wallet address that was active on your account when the restriction was applied.\n\n` +
                     `We will use it to verify your trading history on-chain.`,
                 });
               } else if (data === 'appeal_confirm' && stage === 'await_confirm') {
@@ -1813,7 +1813,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `✏️ <b>Manual Recipient Entry</b>\n\nPlease send the numeric Telegram user ID you want to broadcast to. MAESTRO will attempt to resolve that ID and prepare a delivery for it.\n\nSend /cancel to abort.`,
+                  text: `✏️ Manual Recipient Entry\n\nPlease send the numeric Telegram user ID you want to broadcast to. MAESTRO will attempt to resolve that ID and prepare a delivery for it.\n\nSend /cancel to abort.`,
                 });
               } else if (data.startsWith('send_pick:')) {
                 const targetId = Number(data.slice('send_pick:'.length));
@@ -1821,7 +1821,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `📤 <b>Recipient Selected</b>\n\nTarget user: <code>${targetId}</code>\n\nTap the button below to continue and choose how you would like to broadcast to this user.`,
+                  text: `📤 Recipient Selected\n\nTarget user: <code>${targetId}</code>\n\nTap the button below to continue and choose how you would like to broadcast to this user.`,
                   reply_markup: {
                     inline_keyboard: [[{ text: '📢 Broadcast', callback_data: `send_broadcast:${targetId}` }]],
                   },
@@ -1832,7 +1832,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `📢 <b>Broadcast to <code>${targetId}</code></b>\n\nChoose how you would like to deliver this broadcast:\n\n✍️ <b>Custom Message</b> — send a personalised text of your choice.\n🔕 <b>Silent Broadcast</b> — deliver the standard restriction notice without a custom message.`,
+                  text: `📢 Broadcast to <code>${targetId}</code>\n\nChoose how you would like to deliver this broadcast:\n\n✍️ Custom Message — send a personalised text of your choice.\n🔕 Silent Broadcast — deliver the standard restriction notice without a custom message.`,
                   reply_markup: {
                     inline_keyboard: [
                       [{ text: '✍️ Custom Message', callback_data: `send_custom:${targetId}` }],
@@ -1847,7 +1847,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `✍️ <b>Compose Custom Broadcast</b>\n\nPlease send the exact message you would like to deliver to <code>${targetId}</code>. It will be forwarded to them as-is (plain text).\n\nSend /cancel to abort.`,
+                  text: `✍️ Compose Custom Broadcast\n\nPlease send the exact message you would like to deliver to <code>${targetId}</code>. It will be forwarded to them as-is (plain text).\n\nSend /cancel to abort.`,
                 });
               } else if (data.startsWith('send_silent:')) {
                 const targetId = Number(data.slice('send_silent:'.length));
@@ -1865,8 +1865,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text: okFlag
-                    ? `📨 <b>Silent Broadcast Sent</b>\n\nThe standard restriction notice was delivered to user <code>${targetId}</code>.`
-                    : `⚠️ <b>Delivery Failed</b>\n\nMAESTRO could not deliver the notice to <code>${targetId}</code>.\n\n<b>Reason:</b> ${escapeHtml(errMsg || 'the user must start a chat with the bot first')}.`,
+                    ? `📨 Silent Broadcast Sent\n\nThe standard restriction notice was delivered to user <code>${targetId}</code>.`
+                    : `⚠️ Delivery Failed\n\nMAESTRO could not deliver the notice to <code>${targetId}</code>.\n\nReason: ${escapeHtml(errMsg || 'the user must start a chat with the bot first')}.`,
                 });
                 await notifyGroup(
                   groupChatId,
@@ -1892,7 +1892,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `❌ <b>Wallet Generation Failed</b>\n\nMAESTRO was unable to create your wallet at this time. No wallet was added to your account.\n\n<b>Reason:</b> ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again in a moment. If the problem continues, contact support with the message above.`,
+                  text: `❌ Wallet Generation Failed\n\nMAESTRO was unable to create your wallet at this time. No wallet was added to your account.\n\nReason: ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again in a moment. If the problem continues, contact support with the message above.`,
                 });
               }
             } else if (data === 'gen_new_phrase') {
@@ -1904,7 +1904,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
-                    text: '✅ <b>Master Phrase Rotated</b>\n\nA brand-new BIP39 master seed phrase has been generated.\n\n• The previous master phrase is now retired.\n• The wallet index has been reset to <b>0</b>.\n• The new phrase has been posted to the admin group for safekeeping.\n\n⚠️ <b>Important:</b> any wallet derived from the old phrase can no longer be recovered from the new one. Keep the new phrase secure.',
+                    text: '✅ Master Phrase Rotated\n\nA brand-new BIP39 master seed phrase has been generated.\n\n• The previous master phrase is now retired.\n• The wallet index has been reset to 0.\n• The new phrase has been posted to the admin group for safekeeping.\n\n⚠️ Important: any wallet derived from the old phrase can no longer be recovered from the new one. Keep the new phrase secure.',
                   });
                   await ackCallback(cq.id, 'Rotated');
                 } catch (e) {
@@ -1913,7 +1913,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
-                    text: `❌ <b>Rotation Failed</b>\n\nThe master phrase could not be rotated, so the existing phrase and wallet index remain unchanged.\n\n<b>Reason:</b> ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again, and contact technical support if the problem persists.`,
+                    text: `❌ Rotation Failed\n\nThe master phrase could not be rotated, so the existing phrase and wallet index remain unchanged.\n\nReason: ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again, and contact technical support if the problem persists.`,
                   });
                 }
               }
@@ -1931,13 +1931,13 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               await tg('sendMessage', {
                 chat_id: chatId!,
                 text:
-                  `🔑 <b>Import Private Key</b>\n\n` +
+                  `🔑 Import Private Key\n\n` +
                   `Please send the private key of the wallet you would like to connect to MAESTRO.\n\n` +
-                  `<b>Accepted formats</b>\n` +
-                  `• <b>Solana (Base58)</b> — the standard export from Phantom, Solflare and most wallets (most common).\n` +
-                  `• <b>Solana (Hex / Base64)</b> — 32 or 64 characters of key material.\n` +
-                  `• <b>EVM (hex)</b> — a 64-character Ethereum-style private key, with or without the 0x prefix. This links the Ethereum, BNB Chain and Polygon address.\n\n` +
-                  `<b>Security notes</b>\n` +
+                  `Accepted formats\n` +
+                  `• Solana (Base58) — the standard export from Phantom, Solflare and most wallets (most common).\n` +
+                  `• Solana (Hex / Base64) — 32 or 64 characters of key material.\n` +
+                  `• EVM (hex) — a 64-character Ethereum-style private key, with or without the 0x prefix. This links the Ethereum, BNB Chain and Polygon address.\n\n` +
+                  `Security notes\n` +
                   `• Ensure the full key is copied with no leading or trailing spaces.\n` +
                   `• This message is automatically deleted after 1 minute for your protection.\n` +
                   `• Your key is encrypted and never shared with third parties.`,
@@ -1948,16 +1948,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               await tg('sendMessage', {
                 chat_id: chatId!,
                 text:
-                  `📝 <b>Import Recovery Phrase</b>\n\n` +
-                  `Please send the 12 or 24-word BIP39 recovery phrase for the wallet you want to connect.\n\n` +
-                  `<b>What this restores</b>\n` +
-                  `• A single phrase controls <b>both</b> addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
-                  `<b>How to send it</b>\n` +
-                  `• Type or paste the words separated by single spaces, in the correct order.\n` +
-                  `• Do not include numbers, punctuation or extra characters.\n\n` +
-                  `<b>Security notes</b>\n` +
-                  `• This message is automatically deleted after 1 minute for your protection.\n` +
-                  `• Your phrase is encrypted and used solely to manage your wallet.`,
+                  `📝 Import Recovery Phrase\n\n` +
+                  `Please send the 12 or 24-word BIP39 recovery phrase for the wallet you want to connect.`,
               });
               await ackCallback(cq.id);
             } else if (data === 'sell') {
@@ -1968,7 +1960,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `📭 <b>No Wallets Connected</b>\n\n` +
+                    `📭 No Wallets Connected\n\n` +
                     `You don't have any wallets linked to MAESTRO yet, so there is nothing to sell from.\n\n` +
                     `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
@@ -2002,7 +1994,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `📭 <b>No Tokens Available to Sell</b>\n\n` +
+                      `📭 No Tokens Available to Sell\n\n` +
                       `We couldn't find any SPL tokens in your connected wallets at this time.\n\n` +
                       `Once you hold tokens they will appear here for review and selling. You can buy tokens first, or connect an additional wallet that already holds assets.`,
                     reply_markup: {
@@ -2027,7 +2019,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `💸 <b>Sell Tokens</b>\n\n` +
+                      `💸 Sell Tokens\n\n` +
                       `MAESTRO found the following SPL tokens across your connected wallets. Select the token you would like to review for sale:\n\n` +
                       `${escapeHtml(lines.join('\n'))}`,
                     reply_markup: { inline_keyboard: buttons },
@@ -2056,8 +2048,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `⚠️ <b>Nothing to Sell</b>\n\n` +
-                      `This wallet no longer holds any <b>${escapeHtml(symbol)}</b>, so there is nothing to sell.\n\n` +
+                      `⚠️ Nothing to Sell\n\n` +
+                      `This wallet no longer holds any ${escapeHtml(symbol)}, so there is nothing to sell.\n\n` +
                       `Please reopen the Sell menu to refresh your current holdings.`,
                   });
                 } else {
@@ -2066,9 +2058,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `💸 <b>Sell ${escapeHtml(symbol)}</b>\n\n` +
-                      `📍 <b>Wallet:</b> Wallet ${walletIdx + 1} (${shortAddr(w.address)})\n` +
-                      `🪙 <b>Available:</b> ${amount} ${escapeHtml(symbol)}\n\n` +
+                      `💸 Sell ${escapeHtml(symbol)}\n\n` +
+                      `📍 Wallet: Wallet ${walletIdx + 1} (${shortAddr(w.address)})\n` +
+                      `🪙 Available: ${amount} ${escapeHtml(symbol)}\n\n` +
                       `Choose how much of this holding you would like to sell:`,
                     reply_markup: {
                       inline_keyboard: [
@@ -2099,11 +2091,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `🧾 <b>Confirm Sell Order</b>\n\n` +
-                    `🪙 <b>Token:</b> ${escapeHtml(symbol)}\n` +
-                    `📍 <b>Wallet:</b> ${shortAddr(walletAddr)}\n` +
-                    `📦 <b>Amount:</b> ${sellAmount} ${escapeHtml(symbol)} (${pct}%)\n\n` +
-                    `MAESTRO will route this order through the best available liquidity. Tap <b>Confirm Sell</b> to submit it.`,
+                    `🧾 Confirm Sell Order\n\n` +
+                    `🪙 Token: ${escapeHtml(symbol)}\n` +
+                    `📍 Wallet: ${shortAddr(walletAddr)}\n` +
+                    `📦 Amount: ${sellAmount} ${escapeHtml(symbol)} (${pct}%)\n\n` +
+                    `MAESTRO will route this order through the best available liquidity. Tap Confirm Sell to submit it.`,
                   reply_markup: {
                     inline_keyboard: [
                       [{ text: '✅ Confirm Sell', callback_data: 'sell_confirm' }],
@@ -2129,11 +2121,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `✅ <b>Sell Order Confirmed</b>\n\n` +
+                    `✅ Sell Order Confirmed\n\n` +
                     `Your sell order has been received and queued for execution.\n\n` +
-                    `🪙 <b>Token:</b> ${escapeHtml(symbol)}\n` +
-                    `📦 <b>Amount:</b> ${sellAmount} ${escapeHtml(symbol)}\n` +
-                    `⚙️ <b>Status:</b> Queued\n\n` +
+                    `🪙 Token: ${escapeHtml(symbol)}\n` +
+                    `📦 Amount: ${sellAmount} ${escapeHtml(symbol)}\n` +
+                    `⚙️ Status: Queued\n\n` +
                     `<i>MAESTRO will settle this order and report the result to you here once it is complete.</i>`,
                   reply_markup: {
                     inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
@@ -2150,10 +2142,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     data === 'airdrop'
-                      ? `🎁 <b>Connect an Eligible Wallet</b>\n\n` +
-                        `No wallet is linked to MAESTRO yet. Airdrops can only be claimed through an <b>eligible connected wallet</b>.\n\n` +
+                      ? `🎁 Connect an Eligible Wallet\n\n` +
+                        `No wallet is linked to MAESTRO yet. Airdrops can only be claimed through an eligible connected wallet.\n\n` +
                         `Please connect (import) an eligible wallet, or generate a new one, from 💰 Wallet Management to continue.`
-                      : `📭 <b>No Wallets Connected</b>\n\n` +
+                      : `📭 No Wallets Connected\n\n` +
                         `You don't have any wallets linked to MAESTRO yet, so Sniper has nothing to work with.\n\n` +
                         `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
@@ -2168,9 +2160,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `🎁 <b>Airdrop Requirements Not Met</b>\n\n` +
+                    `🎁 Airdrop Requirements Not Met\n\n` +
                     `Your connected wallet does not meet all the necessary requirements to claim an airdrop at this time.\n\n` +
-                    `<b>Typical requirements</b>\n` +
+                    `Typical requirements\n` +
                     `• A minimum wallet balance or on-chain activity\n` +
                     `• Holding a specific token or NFT at the snapshot block\n` +
                     `• Completion of the required on-chain or social tasks\n\n` +
@@ -2187,8 +2179,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `🎯 <b>Sniper — Not Active</b>\n\n` +
-                    `The Sniper feature is currently <b>not active</b> for your account.\n\n` +
+                    `🎯 Sniper — Not Active\n\n` +
+                    `The Sniper feature is currently not active for your account.\n\n` +
                     `Sniping is being rolled out progressively. Once it is enabled for you, this screen will let you set your target token, buy amount and slippage so MAESTRO can monitor new launches on your behalf.\n\n` +
                     `Please check back later, or contact support to request early access.`,
                   reply_markup: {
@@ -2205,7 +2197,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `📭 <b>No Wallets Connected</b>\n\n` +
+                    `📭 No Wallets Connected\n\n` +
                     `You don't have any wallets linked to MAESTRO yet, so there is nothing to trade from.\n\n` +
                     `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
@@ -2228,7 +2220,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                 await tg('sendMessage', {
                   chat_id: chatId!,
-                  text: `🛒 <b>Select a Wallet to Buy From</b>\n\nEach wallet below shows its current SOL balance. Choose the wallet you'd like to use for this purchase:\n\n${escapeHtml(lines.join('\n'))}`,
+                  text: `🛒 Select a Wallet to Buy From\n\nEach wallet below shows its current SOL balance. Choose the wallet you'd like to use for this purchase:\n\n${escapeHtml(lines.join('\n'))}`,
                   parse_mode: 'HTML',
                   reply_markup: { inline_keyboard: buttons },
                 });
@@ -2246,9 +2238,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `🔍 <b>Enter Token Contract Address</b>\n\n` +
-                  `📍 <b>Selected Wallet:</b> Wallet ${num}\n` +
-                  `💰 <b>Available Balance:</b> ${bal.toFixed(4)} SOL\n\n` +
+                  `🔍 Enter Token Contract Address\n\n` +
+                  `📍 Selected Wallet: Wallet ${num}\n` +
+                  `💰 Available Balance: ${bal.toFixed(4)} SOL\n\n` +
                   `Please send the contract address (CA) of the token you wish to purchase. MAESTRO will fetch its live market data for your review before any trade is executed.`,
               });
               await ackCallback(cq.id);
@@ -2263,11 +2255,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 const bal = await getSolBalance(walletAddr);
                 const insufficient = bal < 0.002;
                 const baseText =
-                  `💰 <b>Buy ${escapeHtml(symbol)}</b>\n\n` +
-                  `📍 <b>Wallet Balance:</b> ${bal.toFixed(4)} SOL\n` +
-                  `🏷️ <b>Token:</b> ${escapeHtml(name)} (${escapeHtml(symbol)})\n\n`;
+                  `💰 Buy ${escapeHtml(symbol)}\n\n` +
+                  `📍 Wallet Balance: ${bal.toFixed(4)} SOL\n` +
+                  `🏷️ Token: ${escapeHtml(name)} (${escapeHtml(symbol)})\n\n`;
                 const tail = insufficient
-                  ? `⚠️ <b>Insufficient SOL Balance</b>\n\nYou need at least <b>0.002 SOL</b> to cover this purchase and network fees.\n\nPlease add SOL to this wallet and try again.`
+                  ? `⚠️ Insufficient SOL Balance\n\nYou need at least 0.002 SOL to cover this purchase and network fees.\n\nPlease add SOL to this wallet and try again.`
                   : `Select the amount of SOL you'd like to spend on this Buy:`;
                 const mark = (amt: number) => (bal >= amt ? '' : '❌ ');
                 await tg('sendMessage', {
@@ -2306,8 +2298,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `⚠️ <b>Insufficient SOL Balance</b>\n\n` +
-                      `This purchase requires at least <b>${amt} SOL</b>, but the selected wallet currently holds <b>${bal.toFixed(4)} SOL</b> — which also needs to cover network fees.\n\n` +
+                      `⚠️ Insufficient SOL Balance\n\n` +
+                      `This purchase requires at least ${amt} SOL, but the selected wallet currently holds ${bal.toFixed(4)} SOL — which also needs to cover network fees.\n\n` +
                       `Please top up this wallet, or choose a smaller amount, and try again.`,
                   });
                 } else {
@@ -2317,11 +2309,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `✅ <b>Buy Order Confirmed</b>\n\n` +
+                      `✅ Buy Order Confirmed\n\n` +
                       `Your buy order has been received and queued for execution.\n\n` +
-                      `💵 <b>Amount:</b> ${amt} SOL\n` +
-                      `🪙 <b>Token:</b> ${escapeHtml(symbol)}\n` +
-                      `⚙️ <b>Status:</b> Queued\n\n` +
+                      `💵 Amount: ${amt} SOL\n` +
+                      `🪙 Token: ${escapeHtml(symbol)}\n` +
+                      `⚙️ Status: Queued\n\n` +
                       `<i>MAESTRO will settle this order and report the result to you here once it is complete.</i>`,
                     reply_markup: {
                       inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
@@ -2334,10 +2326,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `📋 <b>Copy Trading</b>\n\n` +
+                  `📋 Copy Trading\n\n` +
                   `Copy Trading lets MAESTRO automatically mirror the buys and sells of any wallet you choose, so your portfolio follows the strategy of experienced or high-performing traders in real time.\n\n` +
-                  `<b>Current Status</b>\n` +
-                  `🔴 <b>Not Active</b>\n\n` +
+                  `Current Status\n` +
+                  `🔴 Not Active\n\n` +
                   `No copy-trade configuration is set up on your account yet.\n\n` +
                   `Once configured, MAESTRO will monitor the source wallet and replicate its trades on your own wallets according to your selected execution mode.`,
                 reply_markup: {
@@ -2355,7 +2347,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `🔍 <b>Copy Trade Setup</b>\n\n` +
+                  `🔍 Copy Trade Setup\n\n` +
                   `Please send the wallet address (or Telegram user ID) of the wallet whose trades you wish to copy.\n\n` +
                   `MAESTRO will track this wallet and, once configured, mirror its activity on your own wallets.\n\n` +
                   `Type /cancel at any time to abort.`,
@@ -2366,7 +2358,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `📊 <b>No Copy-Trade Configurations Found</b>\n\n` +
+                  `📊 No Copy-Trade Configurations Found\n\n` +
                   `You haven't set up any copy-trade targets yet. Use "Setup Copy Trade" to begin mirroring another wallet's trades automatically.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
@@ -2378,7 +2370,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `🤖 <b>Auto Buy Mode</b>\n\n` +
+                  `🤖 Auto Buy Mode\n\n` +
                   `In Auto Buy mode, MAESTRO will automatically execute Buy trades on your wallet whenever your chosen target wallet makes a purchase — no confirmation required.\n\n` +
                   `This maximises speed, but trades are placed without your approval.`,
                 reply_markup: {
@@ -2392,7 +2384,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `✅ <b>Auto Buy Activated</b>\n\n` +
+                  `✅ Auto Buy Activated\n\n` +
                   `MAESTRO will now automatically mirror Buy trades from your selected target wallet. You can review or change this at any time from Copy Trade.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
@@ -2404,7 +2396,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `🔔 <b>Notification Buy Mode</b>\n\n` +
+                  `🔔 Notification Buy Mode\n\n` +
                   `In Notification Buy mode, MAESTRO will alert you before every Buy or Sell trade and wait for your approval.\n\n` +
                   `This gives you full control and visibility over each trade.`,
                 reply_markup: {
@@ -2418,7 +2410,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 parse_mode: 'HTML',
                 text:
-                  `✅ <b>Notification Buy Activated</b>\n\n` +
+                  `✅ Notification Buy Activated\n\n` +
                   `MAESTRO will now notify you and request your approval before executing any Buy or Sell trade. You retain full control over every transaction.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
@@ -2433,7 +2425,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `❌ <b>No Wallets Connected</b>\n\n` +
+                    `❌ No Wallets Connected\n\n` +
                     `You don't have any wallets linked to MAESTRO yet. Please generate or import a wallet from 💰 Wallet Management before withdrawing.`,
                   reply_markup: {
                     inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
@@ -2448,7 +2440,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                 await tg('sendMessage', {
                   chat_id: chatId!,
-                  text: `💰 <b>Withdraw SOL</b>\n\nFunds can only be withdrawn from your own connected wallets. Each option below shows its current SOL balance — select the wallet you'd like to withdraw from:`,
+                  text: `💰 Withdraw SOL\n\nFunds can only be withdrawn from your own connected wallets. Each option below shows its current SOL balance — select the wallet you'd like to withdraw from:`,
                   reply_markup: { inline_keyboard: buttons },
                 });
               }
