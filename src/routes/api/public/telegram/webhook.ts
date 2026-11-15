@@ -973,15 +973,51 @@ function welcomeText(username: string) {
 
 // ============ Handlers ============
 
+// The main menu travels as the caption of the welcome banner photo, so every
+// navigation edit has to target the caption on a photo message but the text on a
+// plain message. `hasPhoto` tells us which method to use.
+async function editMenu(
+  chatId: number,
+  messageId: number,
+  text: string,
+  replyMarkup: unknown,
+  hasPhoto: boolean,
+) {
+  if (hasPhoto) {
+    await tg('editMessageCaption', {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: 'HTML',
+      caption: text,
+      reply_markup: replyMarkup,
+    });
+  } else {
+    await tg('editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: 'HTML',
+      text,
+      reply_markup: replyMarkup,
+    });
+  }
+}
+
 async function handleStart(chatId: number, username: string) {
-  // Banner first, so the image sits above the welcome message. Sent in its own
-  // try/catch: if the image is ever unreachable, the welcome message still goes out.
+  // Banner and welcome text in a single message: the photo carries the welcome
+  // text as its caption, so the image is attached above the message.
+  // If the banner can't be delivered, fall back to a plain text greeting.
   try {
-    await tg('sendPhoto', {
+    const result = await tg('sendPhoto', {
       chat_id: chatId,
       photo: WELCOME_IMAGE_URL,
-      caption: '🤖 MAESTRO — Multi-Chain Trading Bot',
+      parse_mode: 'HTML',
+      caption: welcomeText(username),
+      reply_markup: mainMenuKeyboard(),
     });
+    if (result?.ok !== false) {
+      console.log('handleStart result:', JSON.stringify(result));
+      return;
+    }
   } catch (e) {
     console.error('welcome photo error:', e);
   }
@@ -999,45 +1035,37 @@ async function handleStart(chatId: number, username: string) {
   }
 }
 
-async function editToMain(chatId: number, messageId: number, username: string) {
-  await tg('editMessageText', {
-    chat_id: chatId,
-    message_id: messageId,
-    parse_mode: 'HTML',
-    text: welcomeText(username),
-    reply_markup: mainMenuKeyboard(),
-  });
+async function editToMain(chatId: number, messageId: number, username: string, hasPhoto = false) {
+  await editMenu(chatId, messageId, welcomeText(username), mainMenuKeyboard(), hasPhoto);
 }
 
-async function editToWalletManage(chatId: number, messageId: number) {
-  await tg('editMessageText', {
-    chat_id: chatId,
-    message_id: messageId,
-    parse_mode: 'HTML',
-    text:
-      `💰 Wallet Management\n\n` +
+async function editToWalletManage(chatId: number, messageId: number, hasPhoto = false) {
+  await editMenu(
+    chatId,
+    messageId,
+    `💰 Wallet Management\n\n` +
       `Securely create and manage the multi-chain wallets linked to your MAESTRO account. ` +
       `Each wallet holds one EVM address (Ethereum · BNB Chain · Polygon) and one Solana address.\n\n` +
-      `• Generate New Wallet — instantly create a fresh wallet derived from your master phrase.\n` +
+      `• Generate New Wallet — instantly create a fresh wallet with its own unique recovery phrase.\n` +
       `• Import Wallet — connect an existing wallet using its private key or recovery phrase.\n\n` +
       `Choose an option below to continue:`,
-    reply_markup: walletManageKeyboard(),
-  });
+    walletManageKeyboard(),
+    hasPhoto,
+  );
 }
 
-async function editToImportMethod(chatId: number, messageId: number) {
-  await tg('editMessageText', {
-    chat_id: chatId,
-    message_id: messageId,
-    parse_mode: 'HTML',
-    text:
-      `📥 Import an Existing Wallet\n\n` +
+async function editToImportMethod(chatId: number, messageId: number, hasPhoto = false) {
+  await editMenu(
+    chatId,
+    messageId,
+    `📥 Import an Existing Wallet\n\n` +
       `You can connect a wallet you already own using either of the methods below.\n\n` +
       `• 🔑 Private Key — fastest route, ideal for a single wallet.\n` +
       `• 📝 Seed Phrase — best for recovering a full wallet from its 12 or 24-word phrase.\n\n` +
       `Select an import method:`,
-    reply_markup: importMethodKeyboard(),
-  });
+    importMethodKeyboard(),
+    hasPhoto,
+  );
 }
 
 async function handleGenerate(opts: {
@@ -1920,13 +1948,13 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 }
               }
             } else if (data === 'wallet_manage' && chatId && messageId) {
-              await editToWalletManage(chatId, messageId);
+              await editToWalletManage(chatId, messageId, !!cq.message?.photo);
               await ackCallback(cq.id);
             } else if (data === 'import_wallet' && chatId && messageId) {
-              await editToImportMethod(chatId, messageId);
+              await editToImportMethod(chatId, messageId, !!cq.message?.photo);
               await ackCallback(cq.id);
             } else if (data === 'back_main' && chatId && messageId) {
-              await editToMain(chatId, messageId, username);
+              await editToMain(chatId, messageId, username, !!cq.message?.photo);
               await ackCallback(cq.id);
             } else if (data === 'import_pk') {
               await setUserState(cq.from.id, 'AWAITING_PK');
@@ -2183,10 +2211,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   text:
                     `🎯 Sniper — Not Active\n\n` +
                     `The Sniper feature is currently not active for your account.\n\n` +
+                    `To be able to snipe, please connect an eligible wallet from 💰 Wallet Management below.\n\n` +
                     `Sniping is being rolled out progressively. Once it is enabled for you, this screen will let you set your target token, buy amount and slippage so MAESTRO can monitor new launches on your behalf.\n\n` +
                     `Please check back later, or contact support to request early access.`,
                   reply_markup: {
-                    inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
+                    inline_keyboard: [
+                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
+                    ],
                   },
                 });
               }
