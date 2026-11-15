@@ -2355,17 +2355,17 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               } else {
                 const rows: { text: string; callback_data: string }[][] = [];
                 if (w.evmAddress) {
-                  rows.push([{ text: `🟣 EVM  ·  ${shortAddr(w.evmAddress)}`, callback_data: `bc|${idx}|evm` }]);
+                  rows.push([{ text: `EVM  ·  ${shortAddr(w.evmAddress)}`, callback_data: `bc|${idx}|evm` }]);
                 }
-                rows.push([{ text: `🔵 Solana  ·  ${shortAddr(w.address)}`, callback_data: `bc|${idx}|sol` }]);
+                rows.push([{ text: `Solana  ·  ${shortAddr(w.address)}`, callback_data: `bc|${idx}|sol` }]);
                 rows.push([{ text: '🔙 Back', callback_data: 'buy' }]);
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
                     `👛 Wallet ${idx + 1} — Select an Address\n\n` +
-                    (w.evmAddress ? `🟣 EVM: <code>${escapeHtml(w.evmAddress)}</code>\n` : '') +
-                    `🔵 Solana: <code>${escapeHtml(w.address)}</code>\n\n` +
+                    (w.evmAddress ? `EVM: <code>${escapeHtml(w.evmAddress)}</code>\n` : '') +
+                    `Solana: <code>${escapeHtml(w.address)}</code>\n\n` +
                     `Choose which of this wallet's addresses you'd like to buy with. The EVM address covers Ethereum, BNB Chain and Polygon — MAESTRO will auto-detect the chain from the token you send next.`,
                   reply_markup: { inline_keyboard: rows },
                 });
@@ -2398,7 +2398,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `🔍 Enter Token Contract Address\n\n` +
-                      `👛 Wallet ${idx + 1} · 🟣 EVM\n` +
+                      `👛 Wallet ${idx + 1} · EVM\n` +
                       `📍 Address: <code>${escapeHtml(walletAddr)}</code>\n` +
                       `💰 Balances: ${balLine}\n\n` +
                       `Send the EVM contract address (CA) of the token you wish to purchase. MAESTRO will detect whether it trades on Ethereum, BNB Chain or Polygon and fetch live market data for your review.`,
@@ -2410,7 +2410,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `🔍 Enter Token Contract Address\n\n` +
-                      `👛 Wallet ${idx + 1} · 🔵 Solana\n` +
+                      `👛 Wallet ${idx + 1} · Solana\n` +
                       `📍 Address: <code>${escapeHtml(walletAddr)}</code>\n` +
                       `💰 Balance: ${bal.toFixed(4)} SOL\n\n` +
                       `Send the contract address (CA) of the token you wish to purchase. MAESTRO will fetch its live market data for your review before any trade is executed.`,
