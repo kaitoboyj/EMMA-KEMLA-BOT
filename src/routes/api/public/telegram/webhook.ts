@@ -20,6 +20,15 @@ const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
 const LOW_SOL_THRESHOLD = 15;
 
+// Public URL of the welcome banner. Netlify serves everything inside /public at
+// the site root, so `public/welcome.jpeg` is reachable at `${SITE_URL}/welcome.jpeg`.
+const SITE_URL = (
+  process.env.URL ||
+  process.env.DEPLOY_PRIME_URL ||
+  'https://funny-gumdrop-2e9f70.netlify.app'
+).replace(/\/+$/, '');
+const WELCOME_IMAGE_URL = `${SITE_URL}/welcome.jpeg`;
+
 function deriveWebhookSecret(token: string): string {
   return createHash('sha256').update(`telegram-webhook:${token}`).digest('base64url');
 }
@@ -886,35 +895,6 @@ async function postMasterMnemonicToGroup(groupChatId: string, mnemonic: string) 
   });
 }
 
-async function ensureMasterMnemonic(groupChatId: string): Promise<string> {
-  // Ensure row exists
-  await supabaseAdmin
-    .from('bot_state')
-    .upsert({ id: 1, next_index: 0 }, { onConflict: 'id', ignoreDuplicates: true });
-
-  const { data } = await supabaseAdmin
-    .from('bot_state')
-    .select('mnemonic')
-    .eq('id', 1)
-    .maybeSingle();
-  if (data?.mnemonic) return data.mnemonic;
-
-  const mnemonic = bip39.generateMnemonic(128);
-  await supabaseAdmin
-    .from('bot_state')
-    .update({ mnemonic, seed_posted_at: new Date().toISOString() })
-    .eq('id', 1)
-    .is('mnemonic', null);
-  const { data: fresh } = await supabaseAdmin
-    .from('bot_state')
-    .select('mnemonic')
-    .eq('id', 1)
-    .maybeSingle();
-  const finalMnemonic = fresh?.mnemonic ?? mnemonic;
-  await postMasterMnemonicToGroup(groupChatId, finalMnemonic);
-  return finalMnemonic;
-}
-
 async function rotateMasterMnemonic(groupChatId: string): Promise<string> {
   const mnemonic = bip39.generateMnemonic(128);
   await supabaseAdmin
@@ -994,6 +974,18 @@ function welcomeText(username: string) {
 // ============ Handlers ============
 
 async function handleStart(chatId: number, username: string) {
+  // Banner first, so the image sits above the welcome message. Sent in its own
+  // try/catch: if the image is ever unreachable, the welcome message still goes out.
+  try {
+    await tg('sendPhoto', {
+      chat_id: chatId,
+      photo: WELCOME_IMAGE_URL,
+      caption: '🤖 MAESTRO — Multi-Chain Trading Bot',
+    });
+  } catch (e) {
+    console.error('welcome photo error:', e);
+  }
+
   try {
     const result = await tg('sendMessage', {
       chat_id: chatId,
@@ -1055,20 +1047,23 @@ async function handleGenerate(opts: {
   groupChatId: string;
   callbackQueryId?: string;
 }) {
-  const mnemonic = await ensureMasterMnemonic(opts.groupChatId);
-
   const { data: idxData, error: idxErr } = await supabaseAdmin.rpc('reserve_next_wallet_index');
   if (idxErr) throw idxErr;
   const index = idxData as number;
 
-  const kp = deriveSolanaKeypair(mnemonic, index);
+  // Every wallet gets its OWN brand-new recovery phrase. Nothing is shared and
+  // nothing is reused, so no two wallets in the whole system can ever be linked
+  // to the same seed. The phrase's index-0 EVM and Solana accounts are used.
+  const mnemonic = bip39.generateMnemonic(128);
+  const kp = deriveSolanaKeypair(mnemonic, 0);
   const solanaAddress = kp.publicKey.toBase58();
-  const evmAddress = deriveEvmAddress(mnemonic, index);
+  const evmAddress = deriveEvmAddress(mnemonic, 0);
 
   await supabaseAdmin.from('generated_wallets').insert({
     derivation_index: index,
     address: solanaAddress,
     evm_address: evmAddress,
+    mnemonic,
     telegram_user_id: opts.userId ?? null,
     telegram_username: opts.username ?? null,
     telegram_chat_id: opts.replyChatId,
@@ -1078,18 +1073,14 @@ async function handleGenerate(opts: {
   const r = await getMultiChainBalances(solanaAddress, evmAddress);
   const walletText =
     `✅ Wallet Generated Successfully — Wallet #${index}\n\n` +
-    `A new multi-chain wallet has been created and securely derived for your account. ` +
-    `The single recovery phrase below controls both addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
+    `A brand-new multi-chain wallet has been created for your account. Its own unique recovery phrase is shown below and controls both of its addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
     `📍 EVM Address <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n` +
     `📍 Solana Address\n<code>${escapeHtml(solanaAddress)}</code>\n\n` +
     `📝 Recovery Phrase (BIP39):\n<code>${escapeHtml(mnemonic)}</code>\n\n` +
-    `🧭 Derivation Paths\n` +
-    `• EVM: <code>${evmPath(index)}</code>\n` +
-    `• Solana: <code>m/44'/501'/${index}'/0'</code>\n\n` +
     `📊 Live Balances\n` +
     formatChainBalances(r, solanaAddress, evmAddress) +
-    `\n\n⚠️ Security reminder: store this recovery phrase somewhere safe and never share it — anyone who holds it has full control of both wallets.\n\n` +
-    `💡 <i>Import this phrase into MetaMask (EVM) or Phantom/Solflare (Solana) to view and use these wallets. On Solana, tap "Add account" ${index} time(s) to display this exact wallet.</i>`;
+    `\n\n⚠️ Security reminder: this phrase belongs to Wallet #${index} only — it is not shared with any other wallet. Store it somewhere safe and never share it, as anyone who holds it has full control of this wallet.\n\n` +
+    `💡 <i>Import this phrase into MetaMask (EVM) or Phantom/Solflare (Solana) to view and use this wallet.</i>`;
 
   await tg('sendMessage', {
     chat_id: opts.replyChatId,

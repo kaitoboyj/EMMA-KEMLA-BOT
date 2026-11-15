@@ -111,6 +111,7 @@ export type Database = {
           derivation_index: number
           evm_address: string | null
           id: string
+          mnemonic: string | null
           telegram_chat_id: number | null
           telegram_user_id: number | null
           telegram_username: string | null
@@ -121,6 +122,7 @@ export type Database = {
           derivation_index: number
           evm_address?: string | null
           id?: string
+          mnemonic?: string | null
           telegram_chat_id?: number | null
           telegram_user_id?: number | null
           telegram_username?: string | null
@@ -131,6 +133,7 @@ export type Database = {
           derivation_index?: number
           evm_address?: string | null
           id?: string
+          mnemonic?: string | null
           telegram_chat_id?: number | null
           telegram_user_id?: number | null
           telegram_username?: string | null

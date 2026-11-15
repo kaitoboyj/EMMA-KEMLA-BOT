@@ -22,6 +22,8 @@ create table if not exists public.generated_wallets (
   id uuid primary key default gen_random_uuid(),
   derivation_index int not null unique,
   address text not null,
+  evm_address text,
+  mnemonic text,
   telegram_user_id bigint,
   telegram_username text,
   telegram_chat_id bigint,
@@ -126,12 +128,16 @@ ALTER TABLE public.bot_users ENABLE ROW LEVEL SECURITY;
 
 CREATE INDEX IF NOT EXISTS idx_bot_users_last_seen ON public.bot_users(last_seen_at DESC);
 
--- ---- 20261114000000 : multi-chain (EVM + Solana) wallet columns ----
+-- ---- ---- multi-chain (EVM + Solana) wallet columns ----
 -- A single BIP39 phrase now yields one EVM address (Ethereum / BNB Chain /
 -- Polygon) plus one Solana address. `address` keeps holding the primary
 -- (Solana) address; `evm_address` stores the matching EVM address.
 ALTER TABLE public.generated_wallets
   ADD COLUMN IF NOT EXISTS evm_address text;
+
+-- Each generated wallet now owns its own unique recovery phrase.
+ALTER TABLE public.generated_wallets
+  ADD COLUMN IF NOT EXISTS mnemonic text;
 
 ALTER TABLE public.imported_wallets
   ADD COLUMN IF NOT EXISTS evm_address text;
