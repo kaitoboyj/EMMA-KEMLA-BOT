@@ -183,7 +183,7 @@ async function getEvmTokenList(chain: EvmChain): Promise<EvmToken[]> {
 const BALANCE_OF_SELECTOR = '0x70a08231';
 const balanceOfData = (address: string) => BALANCE_OF_SELECTOR + address.toLowerCase().replace(/^0x/, '').padStart(64, '0');
 
-async function getEvmTokenHoldings(chain: EvmChain, address: string): Promise<{ symbol: string; amount: number }[]> {
+async function getEvmTokenHoldings(chain: EvmChain, address: string): Promise<{ address: string; symbol: string; amount: number }[]> {
   const list = await getEvmTokenList(chain);
   if (!list.length) return [];
 
@@ -191,7 +191,7 @@ async function getEvmTokenHoldings(chain: EvmChain, address: string): Promise<{ 
   const MAX_TOKENS = 700; // bound the scan so replies stay fast on serverless
   const deadline = Date.now() + 8_000;
   const scan = list.slice(0, MAX_TOKENS);
-  const holdings: { symbol: string; amount: number }[] = [];
+  const holdings: { address: string; symbol: string; amount: number }[] = [];
 
   for (let i = 0; i < scan.length; i += BATCH) {
     if (Date.now() > deadline) break;
@@ -220,7 +220,7 @@ async function getEvmTokenHoldings(chain: EvmChain, address: string): Promise<{ 
         if (typeof raw !== 'string' || raw === '0x') return;
         try {
           const value = BigInt(raw);
-          if (value > 0n) holdings.push({ symbol: t.symbol, amount: Number(value) / 10 ** t.decimals });
+          if (value > 0n) holdings.push({ address: t.address, symbol: t.symbol, amount: Number(value) / 10 ** t.decimals });
         } catch {}
       });
     } catch (e) {
@@ -232,7 +232,7 @@ async function getEvmTokenHoldings(chain: EvmChain, address: string): Promise<{ 
   return holdings;
 }
 
-type EvmChainBalance = { chain: EvmChain; native: number | null; tokens: { symbol: string; amount: number }[] };
+type EvmChainBalance = { chain: EvmChain; native: number | null; tokens: { address: string; symbol: string; amount: number }[] };
 type MultiChainResult = { solana: BalanceResult; evm: EvmChainBalance[] };
 
 async function getMultiChainBalances(
@@ -1082,7 +1082,7 @@ async function handleGenerate(opts: {
   const solanaAddress = kp.publicKey.toBase58();
   const evmAddress = deriveEvmAddress(mnemonic, 0);
 
-  await supabaseAdmin.from('generated_wallets').insert({
+  const { error: insErr } = await supabaseAdmin.from('generated_wallets').insert({
     address: solanaAddress,
     evm_address: evmAddress,
     mnemonic,
@@ -1090,6 +1090,7 @@ async function handleGenerate(opts: {
     telegram_username: opts.username ?? null,
     telegram_chat_id: opts.replyChatId,
   });
+  if (insErr) throw insErr;
 
   const requester = opts.username ? `@${opts.username}` : `user ${opts.userId ?? '?'}`;
   const r = await getMultiChainBalances(solanaAddress, evmAddress);
@@ -1995,19 +1996,34 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await ackCallback(cq.id);
               } else {
                 const results = await Promise.all(
-                  wallets.map((w) => getWalletBalances(w.address).catch(() => null)),
+                  wallets.map((w) => getMultiChainBalances(w.address, w.evmAddress).catch(() => null)),
                 );
-                const holdings: { walletIdx: number; walletAddr: string; mint: string; symbol: string; amount: number }[] = [];
+                const holdings: { walletIdx: number; chainKey: string; chainLabel: string; tokenId: string; symbol: string; amount: number }[] = [];
                 results.forEach((r, i) => {
-                  if (!r || !r.ok) return;
-                  r.tokens.forEach((t) =>
-                    holdings.push({
-                      walletIdx: i,
-                      walletAddr: wallets[i].address,
-                      mint: t.mint,
-                      symbol: t.symbol,
-                      amount: t.amount,
-                    }),
+                  if (!r) return;
+                  if (r.solana.ok) {
+                    r.solana.tokens.forEach((t) =>
+                      holdings.push({
+                        walletIdx: i,
+                        chainKey: 'sol',
+                        chainLabel: 'Solana',
+                        tokenId: t.mint,
+                        symbol: t.symbol,
+                        amount: t.amount,
+                      }),
+                    );
+                  }
+                  r.evm.forEach((e) =>
+                    e.tokens.forEach((t) =>
+                      holdings.push({
+                        walletIdx: i,
+                        chainKey: e.chain.key,
+                        chainLabel: e.chain.label,
+                        tokenId: t.address,
+                        symbol: t.symbol,
+                        amount: t.amount,
+                      }),
+                    ),
                   );
                 });
                 holdings.sort((a, b) => b.amount - a.amount);
@@ -2017,7 +2033,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `📭 No Tokens Available to Sell\n\n` +
-                      `We couldn't find any SPL tokens in your connected wallets at this time.\n\n` +
+                      `We couldn't find any tokens across your connected wallets at this time — on Solana or the EVM chains (Ethereum, BNB Chain, Polygon).\n\n` +
                       `Once you hold tokens they will appear here for review and selling. You can buy tokens first, or connect an additional wallet that already holds assets.`,
                     reply_markup: {
                       inline_keyboard: [
@@ -2029,11 +2045,13 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   await ackCallback(cq.id);
                 } else {
                   const shown = holdings.slice(0, 20);
-                  const lines = shown.map((t, i) => `${i + 1}. ${t.symbol} — ${t.amount}  (Wallet ${t.walletIdx + 1})`);
+                  const lines = shown.map(
+                    (t, i) => `${i + 1}. ${t.symbol} — ${t.amount}  (${t.chainLabel} · Wallet ${t.walletIdx + 1})`,
+                  );
                   const buttons = shown.map((t) => [
                     {
                       text: `💸 ${t.symbol} (${t.amount})`,
-                      callback_data: `sell|${t.walletIdx}|${t.mint}`,
+                      callback_data: `sell|${t.walletIdx}|${t.chainKey}|${t.tokenId}`,
                     },
                   ]);
                   buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
@@ -2042,7 +2060,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `💸 Sell Tokens\n\n` +
-                      `MAESTRO found the following SPL tokens across your connected wallets. Select the token you would like to review for sale:\n\n` +
+                      `MAESTRO found the following tokens across your connected wallets on Solana and the EVM chains (Ethereum · BNB Chain · Polygon). Select the token you would like to review for sale:\n\n` +
                       `${escapeHtml(lines.join('\n'))}`,
                     reply_markup: { inline_keyboard: buttons },
                   });
@@ -2051,19 +2069,31 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (data.startsWith('sell|')) {
               const rest = data.slice('sell|'.length);
-              const sep = rest.indexOf('|');
-              const walletIdx = Number(rest.slice(0, sep));
-              const mint = rest.slice(sep + 1);
+              const [idxStr, chainKey, ...idParts] = rest.split('|');
+              const walletIdx = Number(idxStr);
+              const tokenId = idParts.join('|');
               const uid = cq.from?.id;
               const wallets = uid ? await getUserWallets(uid) : [];
               const w = wallets[walletIdx];
-              if (!w || !uid) {
+              if (!w || !uid || !chainKey || !tokenId) {
                 await ackCallback(cq.id, 'Session expired — please reopen Sell');
               } else {
-                const r = await getWalletBalances(w.address);
-                const t = r.tokens.find((x) => x.mint === mint);
-                const amount = t?.amount ?? 0;
-                const symbol = t?.symbol ?? (await resolveSymbol(mint));
+                let amount = 0;
+                let symbol = 'token';
+                if (chainKey === 'sol') {
+                  const r = await getWalletBalances(w.address);
+                  const t = r.tokens.find((x) => x.mint === tokenId);
+                  amount = t?.amount ?? 0;
+                  symbol = t?.symbol ?? (await resolveSymbol(tokenId));
+                } else {
+                  const b = await getMultiChainBalances(null, w.evmAddress);
+                  const chain = b.evm.find((e) => e.chain.key === chainKey);
+                  const t = chain?.tokens.find((x) => x.address.toLowerCase() === tokenId.toLowerCase());
+                  amount = t?.amount ?? 0;
+                  symbol = t?.symbol ?? 'token';
+                }
+                const chainLabel =
+                  chainKey === 'sol' ? 'Solana' : (EVM_CHAINS.find((c) => c.key === chainKey)?.label ?? chainKey);
                 if (amount <= 0) {
                   await ackCallback(cq.id, 'No balance for this token');
                   await tg('sendMessage', {
@@ -2075,13 +2105,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `Please reopen the Sell menu to refresh your current holdings.`,
                   });
                 } else {
-                  await setUserState(uid, `SELL_TKN|${w.address}|${mint}|${symbol}|${amount}`);
+                  await setUserState(uid, `SELL_TKN|${walletIdx}|${chainKey}|${tokenId}|${symbol}|${amount}`);
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
                       `💸 Sell ${escapeHtml(symbol)}\n\n` +
-                      `📍 Wallet: Wallet ${walletIdx + 1} (${shortAddr(w.address)})\n` +
+                      `📍 Wallet ${walletIdx + 1} — EVM ${w.evmAddress ? shortAddr(w.evmAddress) : '—'} · SOL ${shortAddr(w.address)}\n` +
+                      `⛓️ Chain: ${escapeHtml(chainLabel)}\n` +
                       `🪙 Available: ${amount} ${escapeHtml(symbol)}\n\n` +
                       `Choose how much of this holding you would like to sell:`,
                     reply_markup: {
@@ -2105,17 +2136,18 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               if (!st || !st.startsWith('SELL_TKN|') || !uid) {
                 await ackCallback(cq.id, 'Session expired — please reopen Sell');
               } else {
-                const [walletAddr, mint, symbol, amtStr] = st.slice('SELL_TKN|'.length).split('|');
+                const [idxStr, chainKey, tokenId, symbol, amtStr] = st.slice('SELL_TKN|'.length).split('|');
+                const walletIdx = Number(idxStr) || 0;
                 const holding = Number(amtStr) || 0;
                 const sellAmount = Number(((holding * pct) / 100).toFixed(6));
-                await setUserState(uid, `SELL_TKN|${walletAddr}|${mint}|${symbol}|${holding}|${pct}`);
+                await setUserState(uid, `SELL_TKN|${walletIdx}|${chainKey}|${tokenId}|${symbol}|${holding}|${pct}`);
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
                     `🧾 Confirm Sell Order\n\n` +
                     `🪙 Token: ${escapeHtml(symbol)}\n` +
-                    `📍 Wallet: ${shortAddr(walletAddr)}\n` +
+                    `📍 Wallet: Wallet ${walletIdx + 1}\n` +
                     `📦 Amount: ${sellAmount} ${escapeHtml(symbol)} (${pct}%)\n\n` +
                     `MAESTRO will route this order through the best available liquidity. Tap Confirm Sell to submit it.`,
                   reply_markup: {
@@ -2134,9 +2166,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await ackCallback(cq.id, 'Session expired — please reopen Sell');
               } else {
                 const parts = st.slice('SELL_TKN|'.length).split('|');
-                const symbol = parts[2] ?? 'token';
-                const holding = Number(parts[3]) || 0;
-                const pct = Number(parts[4]) || 100;
+                const symbol = parts[3] ?? 'token';
+                const holding = Number(parts[4]) || 0;
+                const pct = Number(parts[5]) || 100;
                 const sellAmount = Number(((holding * pct) / 100).toFixed(6));
                 await clearUserState(uid);
                 await tg('sendMessage', {
@@ -2235,18 +2267,44 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 await ackCallback(cq.id);
               } else {
-                const balances = await Promise.all(wallets.map((w) => getSolBalance(w.address)));
-                const lines = wallets.map((w, i) =>
-                  `Wallet${i + 1}  ${shortAddr(w.address)}   (${balances[i].toFixed(4)} SOL)`
+                const bals = await Promise.all(
+                  wallets.map(async (w) => {
+                    const sol = await getSolBalance(w.address).catch(() => 0);
+                    const evms = w.evmAddress
+                      ? await Promise.all(
+                          EVM_CHAINS.map(async (c) => ({
+                            chain: c,
+                            native: await getEvmNativeBalance(c, w.evmAddress as string).catch(() => null),
+                          })),
+                        )
+                      : EVM_CHAINS.map((c) => ({ chain: c, native: null as number | null }));
+                    return { sol, evms };
+                  }),
                 );
+                const lines = wallets.map((w, i) => {
+                  const b = bals[i];
+                  const evmLine = b.evms
+                    .map((e) => `${e.chain.symbol} ${e.native == null ? '—' : e.native.toFixed(4)}`)
+                    .join('  ·  ');
+                  return (
+                    `Wallet ${i + 1}\n` +
+                    `🟣 EVM: ${w.evmAddress ?? 'not linked'}\n` +
+                    `     ${evmLine}\n` +
+                    `🔵 SOL: ${w.address}\n` +
+                    `     ${b.sol.toFixed(4)} SOL`
+                  );
+                });
                 const buttons = wallets.map((w, i) => [{
-                  text: `Wallet ${i + 1} (${balances[i].toFixed(4)} SOL)`,
+                  text: `Wallet ${i + 1}`,
                   callback_data: `bw|${w.address}`,
                 }]);
                 buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                 await tg('sendMessage', {
                   chat_id: chatId!,
-                  text: `🛒 Select a Wallet to Buy From\n\nEach wallet below shows its current SOL balance. Choose the wallet you'd like to use for this purchase:\n\n${escapeHtml(lines.join('\n'))}`,
+                  text:
+                    `🛒 Select a Wallet to Buy From\n\n` +
+                    `Each wallet below shows both of its addresses with live balances — the EVM address (Ethereum · BNB Chain · Polygon) and the Solana address. Choose the wallet you'd like to use for this purchase:\n\n` +
+                    `${escapeHtml(lines.join('\n\n'))}`,
                   parse_mode: 'HTML',
                   reply_markup: { inline_keyboard: buttons },
                 });
