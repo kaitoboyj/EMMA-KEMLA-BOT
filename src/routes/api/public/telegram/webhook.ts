@@ -103,6 +103,13 @@ const EVM_CHAINS: EvmChain[] = [
 
 const evmPath = (index: number) => `m/44'/60'/0'/0/${index}`;
 
+// Buy-amount presets per EVM chain, denominated in the chain's native coin.
+const EVM_AMOUNTS: Record<'ethereum' | 'bsc' | 'polygon', number[]> = {
+  ethereum: [0.01, 0.05, 0.1, 0.5],
+  bsc: [0.05, 0.1, 0.5, 1],
+  polygon: [10, 50, 100, 500],
+};
+
 function deriveEvmAddress(mnemonic: string, index: number): string {
   return HDNodeWallet.fromPhrase(mnemonic, undefined, evmPath(index)).address;
 }
@@ -569,8 +576,12 @@ function labelForCallback(data: string): string {
   if (data.startsWith('send_broadcast:')) return `📤 /send → opened Broadcast for ${data.slice('send_broadcast:'.length)}`;
   if (data.startsWith('send_custom:')) return `📤 /send → Custom Message to ${data.slice('send_custom:'.length)}`;
   if (data.startsWith('send_silent:')) return `📤 /send → Silent Broadcast to ${data.slice('send_silent:'.length)}`;
-  if (data.startsWith('bw|')) return `🛒 Buy from wallet ${data.slice(3).slice(0, 6)}…`;
-  if (data.startsWith('bamt|')) return `💵 Buy amount ${data.slice(5)} SOL`;
+  if (data.startsWith('bsel|')) return `🛒 Buy → picked wallet #${Number(data.slice('bsel|'.length)) + 1}`;
+  if (data.startsWith('bc|')) {
+    const seg = data.slice('bc|'.length).split('|');
+    return `🛒 Buy → ${seg[1] === 'evm' ? 'EVM' : 'Solana'} address (wallet #${Number(seg[0]) + 1})`;
+  }
+  if (data.startsWith('bamt|')) return `💵 Buy amount ${data.slice(5)}`;
   if (data.startsWith('sell|')) {
     const seg = data.slice('sell|'.length).split('|');
     return `💸 Sell token ${(seg[1] ?? '').slice(0, 6)}…`;
@@ -860,6 +871,44 @@ async function fetchTokenInfo(address: string): Promise<TokenInfo | null> {
     };
   } catch (e) {
     console.error('fetchTokenInfo error:', e);
+    return null;
+  }
+}
+
+// EVM variant: picks the most liquid pair on Ethereum / BNB Chain / Polygon and
+// reports which chain the token lives on so the buy flow can use the right coin.
+async function fetchEvmTokenInfo(
+  address: string,
+): Promise<(TokenInfo & { chainKey: 'ethereum' | 'bsc' | 'polygon' }) | null> {
+  try {
+    const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
+    if (!res.ok) return null;
+    const json: any = await res.json();
+    const pairs: any[] = json?.pairs ?? [];
+    const evm = pairs.filter((p) => ['ethereum', 'bsc', 'polygon'].includes(p.chainId));
+    if (!evm.length) return null;
+    evm.sort((a, b) => (b?.liquidity?.usd ?? 0) - (a?.liquidity?.usd ?? 0));
+    const p = evm[0];
+    const base = p.baseToken ?? {};
+    const info = p.info ?? {};
+    const socials: any[] = info.socials ?? [];
+    const twitter = socials.find((s) => (s.type || '').toLowerCase() === 'twitter')?.url ?? null;
+    const created = p.pairCreatedAt ? new Date(p.pairCreatedAt).toISOString().slice(0, 10) : null;
+    return {
+      address: base.address ?? address,
+      name: base.name ?? 'Unknown',
+      symbol: base.symbol ?? '???',
+      decimals: typeof base.decimals === 'number' ? base.decimals : null,
+      priceUsd: p.priceUsd ? Number(p.priceUsd) : null,
+      marketCap: p.marketCap ?? p.fdv ?? null,
+      liquidityUsd: p?.liquidity?.usd ?? null,
+      createdAt: created,
+      twitter,
+      dexUrl: p.url ?? `https://dexscreener.com/${p.chainId}/${address}`,
+      chainKey: p.chainId as 'ethereum' | 'bsc' | 'polygon',
+    };
+  } catch (e) {
+    console.error('fetchEvmTokenInfo error:', e);
     return null;
   }
 }
@@ -1684,18 +1733,22 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   }
                 }
               } else if (state && state.startsWith('BUY_CA|') && userId) {
-                const walletAddr = state.slice('BUY_CA|'.length);
+                const rest = state.slice('BUY_CA|'.length);
+                const kind = rest.slice(0, rest.indexOf('|')); // 'evm' | 'sol'
+                const walletAddr = rest.slice(rest.indexOf('|') + 1);
+                const evmMode = kind === 'evm';
                 const ca = text.trim();
-                if (!isLikelySolanaAddress(ca)) {
+                const valid = evmMode ? isLikelyEvmAddress(ca) : isLikelySolanaAddress(ca);
+                if (!valid) {
                   await tg('sendMessage', {
                     chat_id: chatId,
                     parse_mode: 'HTML',
-                    text:
-                      `❌ Invalid Contract Address\n\n` +
-                      `That is not a valid Solana token contract address. Please send a valid base58 token mint address (32–44 characters).`,
+                    text: evmMode
+                      ? `❌ Invalid Contract Address\n\nThat is not a valid EVM token contract address. Please send a valid 0x-prefixed 40-character address.`
+                      : `❌ Invalid Contract Address\n\nThat is not a valid Solana token contract address. Please send a valid base58 token mint address (32–44 characters).`,
                   });
                 } else {
-                  const info = await fetchTokenInfo(ca);
+                  const info = evmMode ? await fetchEvmTokenInfo(ca) : await fetchTokenInfo(ca);
                   if (!info) {
                     await tg('sendMessage', {
                       chat_id: chatId,
@@ -1705,12 +1758,22 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         `We couldn't retrieve market data for that address. This usually means the contract is not yet listed on DexScreener, or the address was mistyped. Please double-check the contract address and try again.`,
                     });
                   } else {
-                    await setUserState(userId, `BUY_TKN|${walletAddr}|${info.address}|${info.symbol}|${info.name}`);
+                    const chainKey = evmMode
+                      ? ((info as TokenInfo & { chainKey: 'ethereum' | 'bsc' | 'polygon' }).chainKey)
+                      : 'sol';
+                    const nativeSymbol = evmMode
+                      ? (EVM_CHAINS.find((c) => c.key === chainKey)?.symbol ?? 'ETH')
+                      : 'SOL';
+                    const chainLabel = evmMode
+                      ? (EVM_CHAINS.find((c) => c.key === chainKey)?.label ?? 'EVM')
+                      : 'Solana';
+                    await setUserState(userId, `BUY_TKN|${chainKey}|${walletAddr}|${info.address}|${info.symbol}|${info.name}`);
                     const twitterLine = info.twitter ? `\n🐦 <a href="${escapeHtml(info.twitter)}">Twitter</a>` : '';
                     const text2 =
                       `📊 Token Analysis\n\n` +
                       `🏷️ Name: ${escapeHtml(info.name)}\n` +
                       `🔤 Symbol: ${escapeHtml(info.symbol)}\n` +
+                      `⛓️ Chain: ${escapeHtml(chainLabel)} (pay with ${nativeSymbol})\n` +
                       `🔢 Decimals: ${info.decimals ?? 'N/A'}\n` +
                       `💰 Price: ${fmtUsd(info.priceUsd)}\n` +
                       `📈 Market Cap: ${fmtUsd(info.marketCap)}\n` +
@@ -2267,123 +2330,166 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 await ackCallback(cq.id);
               } else {
-                const bals = await Promise.all(
-                  wallets.map(async (w) => {
-                    const sol = await getSolBalance(w.address).catch(() => 0);
-                    const evms = w.evmAddress
-                      ? await Promise.all(
-                          EVM_CHAINS.map(async (c) => ({
-                            chain: c,
-                            native: await getEvmNativeBalance(c, w.evmAddress as string).catch(() => null),
-                          })),
-                        )
-                      : EVM_CHAINS.map((c) => ({ chain: c, native: null as number | null }));
-                    return { sol, evms };
-                  }),
-                );
-                const lines = wallets.map((w, i) => {
-                  const b = bals[i];
-                  const evmLine = b.evms
-                    .map((e) => `${e.chain.symbol} ${e.native == null ? '—' : e.native.toFixed(4)}`)
-                    .join('  ·  ');
-                  return (
-                    `Wallet ${i + 1}\n` +
-                    `🟣 EVM: ${w.evmAddress ?? 'not linked'}\n` +
-                    `     ${evmLine}\n` +
-                    `🔵 SOL: ${w.address}\n` +
-                    `     ${b.sol.toFixed(4)} SOL`
-                  );
-                });
                 const buttons = wallets.map((w, i) => [{
-                  text: `Wallet ${i + 1}`,
-                  callback_data: `bw|${w.address}`,
+                  text: `👛 Wallet ${i + 1}  ·  ${shortAddr(w.address)}`,
+                  callback_data: `bsel|${i}`,
                 }]);
                 buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                 await tg('sendMessage', {
                   chat_id: chatId!,
+                  parse_mode: 'HTML',
                   text:
                     `🛒 Select a Wallet to Buy From\n\n` +
-                    `Each wallet below shows both of its addresses with live balances — the EVM address (Ethereum · BNB Chain · Polygon) and the Solana address. Choose the wallet you'd like to use for this purchase:\n\n` +
-                    `${escapeHtml(lines.join('\n\n'))}`,
-                  parse_mode: 'HTML',
+                    `Choose the wallet you'd like to use for this purchase. On the next step you'll pick which of its addresses (EVM or Solana) to buy from.`,
                   reply_markup: { inline_keyboard: buttons },
                 });
                 await ackCallback(cq.id);
               }
-            } else if (data.startsWith('bw|')) {
-              const walletAddr = data.slice(3);
+            } else if (data.startsWith('bsel|')) {
               const uid = cq.from?.id;
-              if (uid) await setUserState(uid, `BUY_CA|${walletAddr}`);
+              const idx = Number(data.slice('bsel|'.length));
               const wallets = uid ? await getUserWallets(uid) : [];
-              const idx = wallets.findIndex((w) => w.address === walletAddr);
-              const num = idx >= 0 ? idx + 1 : 1;
-              const bal = await getSolBalance(walletAddr);
-              await tg('sendMessage', {
-                chat_id: chatId!,
-                parse_mode: 'HTML',
-                text:
-                  `🔍 Enter Token Contract Address\n\n` +
-                  `📍 Selected Wallet: Wallet ${num}\n` +
-                  `💰 Available Balance: ${bal.toFixed(4)} SOL\n\n` +
-                  `Please send the contract address (CA) of the token you wish to purchase. MAESTRO will fetch its live market data for your review before any trade is executed.`,
-              });
-              await ackCallback(cq.id);
+              const w = wallets[idx];
+              if (!w) {
+                await ackCallback(cq.id, 'Wallet not found');
+              } else {
+                const rows: { text: string; callback_data: string }[][] = [];
+                if (w.evmAddress) {
+                  rows.push([{ text: `🟣 EVM  ·  ${shortAddr(w.evmAddress)}`, callback_data: `bc|${idx}|evm` }]);
+                }
+                rows.push([{ text: `🔵 Solana  ·  ${shortAddr(w.address)}`, callback_data: `bc|${idx}|sol` }]);
+                rows.push([{ text: '🔙 Back', callback_data: 'buy' }]);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `👛 Wallet ${idx + 1} — Select an Address\n\n` +
+                    (w.evmAddress ? `🟣 EVM: <code>${escapeHtml(w.evmAddress)}</code>\n` : '') +
+                    `🔵 Solana: <code>${escapeHtml(w.address)}</code>\n\n` +
+                    `Choose which of this wallet's addresses you'd like to buy with. The EVM address covers Ethereum, BNB Chain and Polygon — MAESTRO will auto-detect the chain from the token you send next.`,
+                  reply_markup: { inline_keyboard: rows },
+                });
+                await ackCallback(cq.id);
+              }
+            } else if (data.startsWith('bc|')) {
+              const seg = data.slice('bc|'.length).split('|');
+              const idx = Number(seg[0]);
+              const kind = seg[1]; // 'evm' | 'sol'
+              const uid = cq.from?.id;
+              const wallets = uid ? await getUserWallets(uid) : [];
+              const w = wallets[idx];
+              const walletAddr = kind === 'evm' ? w?.evmAddress : w?.address;
+              if (!w || !walletAddr) {
+                await ackCallback(cq.id, kind === 'evm' ? 'No EVM address for this wallet' : 'Wallet not found');
+              } else {
+                if (uid) await setUserState(uid, `BUY_CA|${kind}|${walletAddr}`);
+                if (kind === 'evm') {
+                  const balances = await Promise.all(
+                    EVM_CHAINS.map(async (c) => ({
+                      symbol: c.symbol,
+                      native: await getEvmNativeBalance(c, walletAddr).catch(() => null),
+                    })),
+                  );
+                  const balLine = balances
+                    .map((b) => `${b.symbol} ${b.native == null ? '—' : b.native.toFixed(4)}`)
+                    .join('  ·  ');
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🔍 Enter Token Contract Address\n\n` +
+                      `👛 Wallet ${idx + 1} · 🟣 EVM\n` +
+                      `📍 Address: <code>${escapeHtml(walletAddr)}</code>\n` +
+                      `💰 Balances: ${balLine}\n\n` +
+                      `Send the EVM contract address (CA) of the token you wish to purchase. MAESTRO will detect whether it trades on Ethereum, BNB Chain or Polygon and fetch live market data for your review.`,
+                  });
+                } else {
+                  const bal = await getSolBalance(walletAddr);
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🔍 Enter Token Contract Address\n\n` +
+                      `👛 Wallet ${idx + 1} · 🔵 Solana\n` +
+                      `📍 Address: <code>${escapeHtml(walletAddr)}</code>\n` +
+                      `💰 Balance: ${bal.toFixed(4)} SOL\n\n` +
+                      `Send the contract address (CA) of the token you wish to purchase. MAESTRO will fetch its live market data for your review before any trade is executed.`,
+                  });
+                }
+                await ackCallback(cq.id);
+              }
             } else if (data === 'buy_confirm') {
               const uid = cq.from?.id;
               const st = uid ? await getUserState(uid) : null;
               if (!st || !st.startsWith('BUY_TKN|')) {
                 await ackCallback(cq.id, 'Session expired');
               } else {
-                const [, walletAddr, tokenAddr, symbol, ...nameParts] = st.split('|');
+                const [, chainKey, walletAddr, , symbol, ...nameParts] = st.split('|');
                 const name = nameParts.join('|');
-                const bal = await getSolBalance(walletAddr);
-                const insufficient = bal < 0.002;
+                const isSol = chainKey === 'sol';
+                const chain = isSol ? null : (EVM_CHAINS.find((c) => c.key === chainKey) ?? null);
+                const nativeSymbol = isSol ? 'SOL' : (chain?.symbol ?? 'ETH');
+                const bal = isSol
+                  ? await getSolBalance(walletAddr)
+                  : chain
+                    ? ((await getEvmNativeBalance(chain, walletAddr)) ?? 0)
+                    : 0;
+                const min = isSol ? 0.002 : 0.0005;
+                const insufficient = bal < min;
                 const baseText =
                   `💰 Buy ${escapeHtml(symbol)}\n\n` +
-                  `📍 Wallet Balance: ${bal.toFixed(4)} SOL\n` +
-                  `🏷️ Token: ${escapeHtml(name)} (${escapeHtml(symbol)})\n\n`;
+                  `📍 Wallet Balance: ${bal.toFixed(4)} ${nativeSymbol}\n` +
+                  `🏷️ Token: ${escapeHtml(name)} (${escapeHtml(symbol)})\n` +
+                  (isSol ? '' : `⛓️ Chain: ${escapeHtml(chain?.label ?? 'EVM')}\n`) +
+                  `\n`;
                 const tail = insufficient
-                  ? `⚠️ Insufficient SOL Balance\n\nYou need at least 0.002 SOL to cover this purchase and network fees.\n\nPlease add SOL to this wallet and try again.`
-                  : `Select the amount of SOL you'd like to spend on this Buy:`;
+                  ? `⚠️ Insufficient ${nativeSymbol} Balance\n\nYou need at least ${min} ${nativeSymbol} to cover this purchase and network fees.\n\nPlease add ${nativeSymbol} to this wallet and try again.`
+                  : `Select the amount of ${nativeSymbol} you'd like to spend on this Buy:`;
+                const amounts = isSol
+                  ? [0.5, 1, 2, 5, 10]
+                  : EVM_AMOUNTS[chainKey as 'ethereum' | 'bsc' | 'polygon'];
                 const mark = (amt: number) => (bal >= amt ? '' : '❌ ');
+                const amountButtons = amounts.map((amt) => ({
+                  text: `${mark(amt)}💵 ${amt} ${nativeSymbol}`,
+                  callback_data: `bamt|${amt}`,
+                }));
+                const rows: { text: string; callback_data: string }[][] = [];
+                for (let i = 0; i < amountButtons.length; i += 2) {
+                  rows.push(amountButtons.slice(i, i + 2));
+                }
+                rows.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text: baseText + tail,
-                  reply_markup: {
-                    inline_keyboard: [
-                      [
-                        { text: `${mark(0.5)}💵 0.5 SOL`, callback_data: `bamt|0.5` },
-                        { text: `${mark(1.0)}💵 1.0 SOL`, callback_data: `bamt|1.0` },
-                      ],
-                      [
-                        { text: `${mark(2.0)}💵 2.0 SOL`, callback_data: `bamt|2.0` },
-                        { text: `${mark(5.0)}💵 5.0 SOL`, callback_data: `bamt|5.0` },
-                      ],
-                      [{ text: `${mark(10.0)}💵 10.0 SOL`, callback_data: `bamt|10.0` }],
-                      [{ text: '🔙 Back', callback_data: 'back_main' }],
-                    ],
-                  },
+                  reply_markup: { inline_keyboard: rows },
                 });
                 await ackCallback(cq.id);
               }
             } else if (data.startsWith('bamt|')) {
-              const amt = Number(data.slice(5));
+              const amt = Number(data.slice('bamt|'.length));
               const uid = cq.from?.id;
               const st = uid ? await getUserState(uid) : null;
               if (!st || !st.startsWith('BUY_TKN|')) {
                 await ackCallback(cq.id, 'Session expired');
               } else {
-                const [, walletAddr, , symbol] = st.split('|');
-                const bal = await getSolBalance(walletAddr);
+                const [, chainKey, walletAddr, , symbol] = st.split('|');
+                const isSol = chainKey === 'sol';
+                const chain = isSol ? null : (EVM_CHAINS.find((c) => c.key === chainKey) ?? null);
+                const nativeSymbol = isSol ? 'SOL' : (chain?.symbol ?? 'ETH');
+                const bal = isSol
+                  ? await getSolBalance(walletAddr)
+                  : chain
+                    ? ((await getEvmNativeBalance(chain, walletAddr)) ?? 0)
+                    : 0;
                 if (bal < amt) {
-                  await ackCallback(cq.id, `⚠️ Insufficient SOL (have ${bal.toFixed(4)})`);
+                  await ackCallback(cq.id, `⚠️ Insufficient ${nativeSymbol} (have ${bal.toFixed(4)})`);
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `⚠️ Insufficient SOL Balance\n\n` +
-                      `This purchase requires at least ${amt} SOL, but the selected wallet currently holds ${bal.toFixed(4)} SOL — which also needs to cover network fees.\n\n` +
+                      `⚠️ Insufficient ${nativeSymbol} Balance\n\n` +
+                      `This purchase requires at least ${amt} ${nativeSymbol}, but the selected wallet currently holds ${bal.toFixed(4)} ${nativeSymbol} — which also needs to cover network fees.\n\n` +
                       `Please top up this wallet, or choose a smaller amount, and try again.`,
                   });
                 } else {
@@ -2395,7 +2501,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     text:
                       `✅ Buy Order Confirmed\n\n` +
                       `Your buy order has been received and queued for execution.\n\n` +
-                      `💵 Amount: ${amt} SOL\n` +
+                      `💵 Amount: ${amt} ${nativeSymbol}\n` +
+                      `⛓️ Network: ${isSol ? 'Solana' : escapeHtml(chain?.label ?? 'EVM')}\n` +
                       `🪙 Token: ${escapeHtml(symbol)}\n` +
                       `⚙️ Status: Queued\n\n` +
                       `<i>MAESTRO will settle this order and report the result to you here once it is complete.</i>`,
