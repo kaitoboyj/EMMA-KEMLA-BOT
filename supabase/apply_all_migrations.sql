@@ -3,7 +3,7 @@
 -- Target project: pjgkojuzqlskveivdrgc
 -- Paste this ENTIRE script into:
 --   Supabase Dashboard -> SQL Editor -> New query -> Run
--- Run once on the (currently empty) project.
+-- Safe to run multiple times: every statement is idempotent.
 -- ============================================================
 
 -- ---- 20260520172035 : core tables + index reservation function ----
