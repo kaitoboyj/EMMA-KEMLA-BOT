@@ -1185,15 +1185,26 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
           return Response.json({ ok: true, ignored: true });
         }
 
-        // Skip duplicate check for now - DB tables may not exist
-        // try {
-        //   await supabaseAdmin
-        //     .from('telegram_updates')
-        //     .insert({ update_id: updateId });
-        // } catch (e) {
-        //   console.log('Duplicate update or DB error (continuing):', e);
-        //   // Continue processing even if duplicate check fails
-        // }
+        // Idempotency guard. Telegram re-delivers an update whenever our endpoint
+        // is slow to answer (e.g. the heavy multi-chain balance lookups) or replies
+        // with a non-200. Without this check the SAME update is processed twice,
+        // which is exactly what was creating two wallets and two replies per click.
+        // The primary key on telegram_updates.update_id makes this insert atomic, so
+        // concurrent or repeated deliveries are collapsed into a single run.
+        try {
+          const { error: dedupErr } = await supabaseAdmin
+            .from('telegram_updates')
+            .insert({ update_id: updateId });
+          if (dedupErr) {
+            if (dedupErr.code === '23505') {
+              return Response.json({ ok: true, duplicate: true });
+            }
+            // Table missing or any other DB hiccup: fall through and keep serving.
+            console.warn('Update dedup insert failed (continuing):', dedupErr.message);
+          }
+        } catch (e) {
+          console.warn('Update dedup check failed (continuing):', e);
+        }
 
         let auditPromise: Promise<unknown> | null = null;
 
