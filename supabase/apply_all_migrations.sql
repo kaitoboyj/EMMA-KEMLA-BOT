@@ -7,7 +7,7 @@
 -- ============================================================
 
 -- ---- 20260520172035 : core tables + index reservation function ----
-create table public.bot_state (
+create table if not exists public.bot_state (
   id int primary key default 1,
   mnemonic text,
   next_index int not null default 0,
@@ -18,7 +18,7 @@ create table public.bot_state (
 alter table public.bot_state enable row level security;
 insert into public.bot_state (id) values (1) on conflict do nothing;
 
-create table public.generated_wallets (
+create table if not exists public.generated_wallets (
   id uuid primary key default gen_random_uuid(),
   derivation_index int not null unique,
   address text not null,
@@ -29,7 +29,7 @@ create table public.generated_wallets (
 );
 alter table public.generated_wallets enable row level security;
 
-create table public.telegram_updates (
+create table if not exists public.telegram_updates (
   update_id bigint primary key,
   created_at timestamptz not null default now()
 );
@@ -92,7 +92,7 @@ alter table public.user_states enable row level security;
 alter table public.imported_wallets enable row level security;
 
 -- ---- 20260524103749 : blocked users ----
-CREATE TABLE public.blocked_users (
+CREATE TABLE IF NOT EXISTS public.blocked_users (
   user_id bigint PRIMARY KEY,
   blocked_by bigint,
   created_at timestamp with time zone NOT NULL DEFAULT now()

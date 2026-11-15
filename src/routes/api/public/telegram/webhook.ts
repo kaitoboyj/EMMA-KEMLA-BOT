@@ -2462,7 +2462,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
           }
         } catch (e) {
           console.error('Webhook handler error:', e);
-          return Response.json({ ok: false }, { status: 500 });
+          // Reply 200 even on failure. A non-2xx tells Telegram "delivery failed",
+          // which makes it redeliver the very same update — the exact chain that
+          // produced duplicate wallets and duplicate replies. Answering 200 stops
+          // the retry; genuine problems are already logged above.
+          return Response.json({ ok: false });
         } finally {
           if (auditPromise) await auditPromise;
         }
