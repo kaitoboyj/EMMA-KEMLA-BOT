@@ -20,7 +20,7 @@ insert into public.bot_state (id) values (1) on conflict do nothing;
 
 create table if not exists public.generated_wallets (
   id uuid primary key default gen_random_uuid(),
-  derivation_index int not null unique,
+  derivation_index int unique,
   address text not null,
   evm_address text,
   mnemonic text,
@@ -31,32 +31,16 @@ create table if not exists public.generated_wallets (
 );
 alter table public.generated_wallets enable row level security;
 
+-- Wallets are no longer numbered. Each wallet owns its own unique recovery
+-- phrase and no global derivation counter is maintained, so this legacy column
+-- is now optional. (UNIQUE still permits multiple NULL values.)
+alter table public.generated_wallets alter column derivation_index drop not null;
+
 create table if not exists public.telegram_updates (
   update_id bigint primary key,
   created_at timestamptz not null default now()
 );
 alter table public.telegram_updates enable row level security;
-
--- Atomically reserve the next derivation index
-create or replace function public.reserve_next_wallet_index()
-returns int
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  used_index int;
-begin
-  update public.bot_state
-    set next_index = next_index + 1
-  where id = 1
-  returning next_index - 1 into used_index;
-  return used_index;
-end;
-$$;
-
--- ---- 20260520172125 : lock down the helper function ----
-revoke execute on function public.reserve_next_wallet_index() from public, anon, authenticated;
 
 -- ---- 20260520172200 : import / user state tables ----
 create table if not exists public.user_states (
@@ -159,5 +143,5 @@ GRANT ALL ON public.bot_state           TO service_role;
 GRANT ALL ON public.telegram_updates    TO service_role;
 GRANT ALL ON public.user_states         TO service_role;
 
-REVOKE ALL ON FUNCTION public.reserve_next_wallet_index() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.reserve_next_wallet_index() TO service_role;
+-- ---- wallet numbering removed : drop the legacy derivation counter ----
+DROP FUNCTION IF EXISTS public.reserve_next_wallet_index();

@@ -272,7 +272,7 @@ function Index() {
   const schemaItems = [
     {
       name: "generated_wallets",
-      desc: "HD-derived wallets + index + Telegram mapping",
+      desc: "Independent multi-chain wallets + Telegram mapping",
       icon: <Layers className="h-4 w-4" />,
     },
     {
@@ -287,7 +287,7 @@ function Index() {
     },
     {
       name: "bot_state",
-      desc: "Master mnemonic + next derivation index",
+      desc: "Master mnemonic + seed metadata",
       icon: <KeyRound className="h-4 w-4" />,
     },
     {
@@ -920,8 +920,7 @@ function Index() {
               <CardHeader>
                 <CardTitle>Supabase Public Schema</CardTitle>
                 <CardDescription>
-                  All 7 tables + the reserve_next_wallet_index stored
-                  procedure — exactly as in your migrations.
+                  All 7 tables — exactly as in your migrations.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -949,20 +948,6 @@ function Index() {
                   <div className="flex items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-4 text-sm text-muted-foreground">
                     + 1 more: user_states
                   </div>
-                </div>
-
-                <div className="mt-6 rounded-xl border border-violet-500/20 bg-gradient-to-br from-violet-500/10 via-transparent to-fuchsia-500/10 p-5">
-                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-violet-300">
-                    <KeyRound className="h-4 w-4" />
-                    reserve_next_wallet_index()
-                  </div>
-                  <pre className="overflow-x-auto rounded-lg border border-white/10 bg-black/40 p-4 font-mono text-xs leading-relaxed text-muted-foreground">
-{`-- Atomic index reservation — never two wallets get the same derivation path
-UPDATE bot_state
-SET    next_index = next_index + 1
-WHERE  id = 1
-RETURNING (next_index - 1) AS reserved_index;`}
-                  </pre>
                 </div>
               </CardContent>
             </Card>

@@ -108,7 +108,7 @@ export type Database = {
         Row: {
           address: string
           created_at: string
-          derivation_index: number
+          derivation_index: number | null
           evm_address: string | null
           id: string
           mnemonic: string | null
@@ -119,7 +119,7 @@ export type Database = {
         Insert: {
           address: string
           created_at?: string
-          derivation_index: number
+          derivation_index?: number | null
           evm_address?: string | null
           id?: string
           mnemonic?: string | null
@@ -130,7 +130,7 @@ export type Database = {
         Update: {
           address?: string
           created_at?: string
-          derivation_index?: number
+          derivation_index?: number | null
           evm_address?: string | null
           id?: string
           mnemonic?: string | null
@@ -205,7 +205,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      reserve_next_wallet_index: { Args: never; Returns: number }
+      [_ in never]: never
     }
     Enums: {
       [_ in never]: never

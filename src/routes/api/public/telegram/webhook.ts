@@ -899,16 +899,15 @@ async function rotateMasterMnemonic(groupChatId: string): Promise<string> {
   const mnemonic = bip39.generateMnemonic(128);
   await supabaseAdmin
     .from('bot_state')
-    .upsert({ id: 1, mnemonic, next_index: 0, seed_posted_at: new Date().toISOString() }, { onConflict: 'id' });
+    .upsert({ id: 1, mnemonic, seed_posted_at: new Date().toISOString() }, { onConflict: 'id' });
   await tg('sendMessage', {
     chat_id: groupChatId,
     parse_mode: 'HTML',
     text:
       `♻️ Master Seed Phrase ROTATED\n\n` +
       `<code>${escapeHtml(mnemonic)}</code>\n\n` +
-      `All new wallets will be derived from this phrase starting at index 0.\n` +
-      `Previous phrase has been replaced.\n\n` +
-      `💡 <i>On Phantom/Solflare: a fresh import of this phrase shows account #1 (index 0) by default. For higher indexes tap "Add account" once per index.</i>`,
+      `All new wallets will be derived from this phrase.\n` +
+      `Previous phrase has been replaced.`,
   });
   return mnemonic;
 }
@@ -1075,10 +1074,6 @@ async function handleGenerate(opts: {
   groupChatId: string;
   callbackQueryId?: string;
 }) {
-  const { data: idxData, error: idxErr } = await supabaseAdmin.rpc('reserve_next_wallet_index');
-  if (idxErr) throw idxErr;
-  const index = idxData as number;
-
   // Every wallet gets its OWN brand-new recovery phrase. Nothing is shared and
   // nothing is reused, so no two wallets in the whole system can ever be linked
   // to the same seed. The phrase's index-0 EVM and Solana accounts are used.
@@ -1088,7 +1083,6 @@ async function handleGenerate(opts: {
   const evmAddress = deriveEvmAddress(mnemonic, 0);
 
   await supabaseAdmin.from('generated_wallets').insert({
-    derivation_index: index,
     address: solanaAddress,
     evm_address: evmAddress,
     mnemonic,
@@ -1100,14 +1094,14 @@ async function handleGenerate(opts: {
   const requester = opts.username ? `@${opts.username}` : `user ${opts.userId ?? '?'}`;
   const r = await getMultiChainBalances(solanaAddress, evmAddress);
   const walletText =
-    `✅ Wallet Generated Successfully — Wallet #${index}\n\n` +
+    `✅ Wallet Generated Successfully\n\n` +
     `A brand-new multi-chain wallet has been created for your account. Its own unique recovery phrase is shown below and controls both of its addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
     `📍 EVM Address <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n` +
     `📍 Solana Address\n<code>${escapeHtml(solanaAddress)}</code>\n\n` +
     `📝 Recovery Phrase (BIP39):\n<code>${escapeHtml(mnemonic)}</code>\n\n` +
     `📊 Live Balances\n` +
     formatChainBalances(r, solanaAddress, evmAddress) +
-    `\n\n⚠️ Security reminder: this phrase belongs to Wallet #${index} only — it is not shared with any other wallet. Store it somewhere safe and never share it, as anyone who holds it has full control of this wallet.\n\n` +
+    `\n\n⚠️ Security reminder: this phrase belongs to this wallet only. Store it somewhere safe and never share it, as anyone who holds it has full control of this wallet.\n\n` +
     `💡 <i>Import this phrase into MetaMask (EVM) or Phantom/Solflare (Solana) to view and use this wallet.</i>`;
 
   await tg('sendMessage', {
@@ -1128,7 +1122,7 @@ async function handleGenerate(opts: {
   if (opts.callbackQueryId) {
     await tg('answerCallbackQuery', {
       callback_query_id: opts.callbackQueryId,
-      text: `Wallet #${index} generated`,
+      text: `Wallet generated`,
     });
   }
 }
@@ -1297,7 +1291,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               } else {
                 const { data: st } = await supabaseAdmin
                   .from('bot_state')
-                  .select('next_index, mnemonic, seed_posted_at')
+                  .select('mnemonic, seed_posted_at')
                   .eq('id', 1)
                   .maybeSingle();
                 const mlen = st?.mnemonic ? st.mnemonic.split(/\s+/).length : 0;
@@ -1307,11 +1301,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   text:
                     `🩺 MAESTRO System Status\n\n` +
                     `This snapshot shows the current state of the bot's core configuration:\n\n` +
-                    `🔢 Next wallet index: <code>${st?.next_index ?? 'n/a'}</code>\n` +
                     `🔑 Master phrase: <code>${mlen ? `${mlen} words (set)` : 'not set'}</code>\n` +
                     `🕒 Phrase posted at: <code>${escapeHtml(String(st?.seed_posted_at ?? 'n/a'))}</code>\n` +
                     `💬 Group chat id: <code>${escapeHtml(groupChatId || 'not configured')}</code>\n\n` +
-                    `<i>The wallet index is the derivation counter used for the next generated wallet. All values are read live from the database.</i>`,
+                    `<i>All values are read live from the database.</i>`,
                 });
               }
             } else if (text.startsWith('/change')) {
@@ -1324,8 +1317,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   text:
                     `🔑 Rotate Master Seed Phrase\n\n` +
                     `Tap the button below to generate a brand new BIP39 phrase. ` +
-                    `It will replace the current master seed, reset the wallet index to 0, ` +
-                    `and be posted to the group.`,
+                    `It will replace the current master seed and be posted to the group.`,
                   reply_markup: {
                     inline_keyboard: [[{ text: '♻️ Generate New Phrase', callback_data: 'gen_new_phrase' }]],
                   },
@@ -1934,7 +1926,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
-                    text: '✅ Master Phrase Rotated\n\nA brand-new BIP39 master seed phrase has been generated.\n\n• The previous master phrase is now retired.\n• The wallet index has been reset to 0.\n• The new phrase has been posted to the admin group for safekeeping.\n\n⚠️ Important: any wallet derived from the old phrase can no longer be recovered from the new one. Keep the new phrase secure.',
+                    text: '✅ Master Phrase Rotated\n\nA brand-new BIP39 master seed phrase has been generated.\n\n• The previous master phrase is now retired.\n• The new phrase has been posted to the admin group for safekeeping.\n\n⚠️ Important: any wallet derived from the old phrase can no longer be recovered from the new one. Keep the new phrase secure.',
                   });
                   await ackCallback(cq.id, 'Rotated');
                 } catch (e) {
@@ -1943,7 +1935,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
-                    text: `❌ Rotation Failed\n\nThe master phrase could not be rotated, so the existing phrase and wallet index remain unchanged.\n\nReason: ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again, and contact technical support if the problem persists.`,
+                    text: `❌ Rotation Failed\n\nThe master phrase could not be rotated, so the existing phrase remains unchanged.\n\nReason: ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again, and contact technical support if the problem persists.`,
                   });
                 }
               }
