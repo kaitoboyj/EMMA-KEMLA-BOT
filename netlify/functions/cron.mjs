@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://funny-gumdrop-2e9f70.netlify.app'
+  'https://sheypumpfun.netlify.app'
 ).replace(/\/+$/, '');
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
