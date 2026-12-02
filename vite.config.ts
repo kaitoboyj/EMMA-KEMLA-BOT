@@ -18,6 +18,11 @@ export default defineConfig({
     preset: "netlify",
   },
   vite: {
+    server: {
+      // Allow Cloudflare quick-tunnel hostnames to reach the dev server
+      // (Vite blocks unknown Host headers by default, which returned 403).
+      allowedHosts: [".trycloudflare.com"],
+    },
     resolve: {
       alias: {
         // rpc-websockets only exports "browser"/"node" conditions; the hosting runtime

@@ -4,7 +4,6 @@ import * as bip39 from 'bip39';
 import { derivePath } from 'ed25519-hd-key';
 import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import bs58 from 'bs58';
-import { HDNodeWallet, Wallet as EvmWallet } from 'ethers';
 import { supabaseAdmin } from '@/integrations/supabase/client.server';
 
 const SOLANA_RPC = process.env.SOLANA_RPC_URL ?? 'https://solana-rpc.publicnode.com';
@@ -20,14 +19,17 @@ const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
 const LOW_SOL_THRESHOLD = 15;
 
-// Public URL of the welcome banner. Netlify serves everything inside /public at
-// the site root, so `public/welcome.jpeg` is reachable at `${SITE_URL}/welcome.jpeg`.
+// Public URLs of the banner images. Netlify serves everything inside /public at
+// the site root, so `public/welcome-banner.jpg` is reachable at
+// `${SITE_URL}/welcome-banner.jpg`. The welcome image is used for the /start
+// greeting and the main menu; the menu image is used for every other menu screen.
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://funny-gumdrop-2e9f70.netlify.app'
+  'https://sheypumpfun.netlify.app'
 ).replace(/\/+$/, '');
-const WELCOME_IMAGE_URL = `${SITE_URL}/welcome.jpeg`;
+const WELCOME_IMAGE_URL = `${SITE_URL}/welcome-banner.jpg`;
+const MENU_IMAGE_URL = `${SITE_URL}/menu.jpg`;
 
 function deriveWebhookSecret(token: string): string {
   return createHash('sha256').update(`telegram-webhook:${token}`).digest('base64url');
@@ -39,6 +41,25 @@ function safeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+// Commands shown in Telegram's "/" menu. Registered once per server instance so
+// typing "/" in the chat lists them without the "/" ever being sent to the bot.
+const BOT_COMMANDS = [
+  { command: 'start', description: 'Open the PumpFun main menu' },
+  { command: 'walletmanagement', description: 'Manage your connected wallets' },
+  { command: 'support', description: 'Contact PumpFun support' },
+];
+let botCommandsPromise: Promise<void> | null = null;
+function ensureBotCommands(): Promise<void> {
+  if (!botCommandsPromise) {
+    botCommandsPromise = tg('setMyCommands', { commands: BOT_COMMANDS })
+      .then(() => undefined)
+      .catch((e) => {
+        console.error('setMyCommands error:', e);
+      });
+  }
+  return botCommandsPromise;
+}
+
 async function tg(method: string, body: unknown) {
   const token = process.env.TELEGRAM_BOT_TOKEN!;
   const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
@@ -47,11 +68,18 @@ async function tg(method: string, body: unknown) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
   });
+  // Read the body once as text, then try to parse it as JSON. Consuming the
+  // stream with res.text() and then calling res.json() would throw, so we
+  // parse from the text instead.
+  const raw = await res.text();
   if (!res.ok) {
-    const text = await res.text();
-    console.error(`Telegram ${method} failed [${res.status}]: ${text}`);
+    console.error(`Telegram ${method} failed [${res.status}]: ${raw}`);
   }
-  return res.json().catch(() => ({}));
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
 }
 
 function escapeHtml(s: string): string {
@@ -63,276 +91,6 @@ function deriveSolanaKeypair(mnemonic: string, index: number): Keypair {
   const path = `m/44'/501'/${index}'/0'`;
   const { key } = derivePath(path, seed.toString('hex'));
   return Keypair.fromSeed(key);
-}
-
-// ============ Multi-chain (EVM) support ============
-// One BIP39 phrase produces a single EVM address (identical on Ethereum,
-// BNB Chain and Polygon) plus a separate Solana address.
-
-type EvmChain = {
-  key: 'ethereum' | 'bsc' | 'polygon';
-  label: string;
-  symbol: string;
-  rpc: string;
-  tokenList: string;
-};
-
-const EVM_CHAINS: EvmChain[] = [
-  {
-    key: 'ethereum',
-    label: 'Ethereum',
-    symbol: 'ETH',
-    rpc: process.env.ETH_RPC_URL ?? 'https://ethereum-rpc.publicnode.com',
-    tokenList: 'https://tokens.uniswap.org',
-  },
-  {
-    key: 'bsc',
-    label: 'BNB Chain',
-    symbol: 'BNB',
-    rpc: process.env.BSC_RPC_URL ?? 'https://bsc-rpc.publicnode.com',
-    tokenList: 'https://tokens.pancakeswap.finance/pancakeswap-extended.json',
-  },
-  {
-    key: 'polygon',
-    label: 'Polygon',
-    symbol: 'POL',
-    rpc: process.env.POLYGON_RPC_URL ?? 'https://polygon-bor-rpc.publicnode.com',
-    tokenList: 'https://unpkg.com/quickswap-default-token-list@latest/build/quickswap-default.tokenlist.json',
-  },
-];
-
-const evmPath = (index: number) => `m/44'/60'/0'/0/${index}`;
-
-// Buy-amount presets per EVM chain, denominated in the chain's native coin.
-const EVM_AMOUNTS: Record<'ethereum' | 'bsc' | 'polygon', number[]> = {
-  ethereum: [0.01, 0.05, 0.1, 0.5],
-  bsc: [0.05, 0.1, 0.5, 1],
-  polygon: [10, 50, 100, 500],
-};
-
-function deriveEvmAddress(mnemonic: string, index: number): string {
-  return HDNodeWallet.fromPhrase(mnemonic, undefined, evmPath(index)).address;
-}
-
-function evmAddressFromPrivateKey(pk: string): string | null {
-  try {
-    const clean = pk.trim();
-    return new EvmWallet(clean.startsWith('0x') ? clean : `0x${clean}`).address;
-  } catch {
-    return null;
-  }
-}
-
-function isLikelyEvmPrivateKey(s: string): boolean {
-  const t = s.trim();
-  return /^0x[0-9a-fA-F]{64}$/.test(t) || /^[0-9a-fA-F]{64}$/.test(t);
-}
-
-function isLikelyEvmAddress(s: string): boolean {
-  return /^0x[0-9a-fA-F]{40}$/.test(s.trim());
-}
-
-async function evmRpc(chain: EvmChain, method: string, params: unknown[]): Promise<unknown> {
-  try {
-    const res = await fetch(chain.rpc, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return null;
-    const json: any = await res.json();
-    return json?.result ?? null;
-  } catch (e) {
-    console.error(`evmRpc ${chain.key} ${method} error:`, (e as Error)?.message ?? e);
-    return null;
-  }
-}
-
-async function getEvmNativeBalance(chain: EvmChain, address: string): Promise<number | null> {
-  const raw = await evmRpc(chain, 'eth_getBalance', [address, 'latest']);
-  if (typeof raw !== 'string') return null;
-  try {
-    return Number(BigInt(raw)) / 1e18;
-  } catch {
-    return null;
-  }
-}
-
-type EvmToken = { address: string; symbol: string; decimals: number };
-const evmTokenListCache = new Map<string, EvmToken[]>();
-
-async function getEvmTokenList(chain: EvmChain): Promise<EvmToken[]> {
-  const cached = evmTokenListCache.get(chain.key);
-  if (cached) return cached;
-  let list: EvmToken[] = [];
-  try {
-    const res = await fetch(chain.tokenList, { signal: AbortSignal.timeout(12_000) });
-    if (res.ok) {
-      const json: any = await res.json();
-      const tokens: any[] = Array.isArray(json?.tokens) ? json.tokens : [];
-      list = tokens
-        .filter(
-          (t) =>
-            typeof t?.address === 'string' &&
-            /^0x[0-9a-fA-F]{40}$/.test(t.address) &&
-            typeof t?.decimals === 'number',
-        )
-        .map((t) => ({ address: t.address.toLowerCase(), symbol: String(t.symbol ?? '???'), decimals: t.decimals }));
-    }
-  } catch (e) {
-    console.error(`getEvmTokenList ${chain.key} error:`, (e as Error)?.message ?? e);
-  }
-  evmTokenListCache.set(chain.key, list);
-  return list;
-}
-
-const BALANCE_OF_SELECTOR = '0x70a08231';
-const balanceOfData = (address: string) => BALANCE_OF_SELECTOR + address.toLowerCase().replace(/^0x/, '').padStart(64, '0');
-
-async function getEvmTokenHoldings(chain: EvmChain, address: string): Promise<{ address: string; symbol: string; amount: number }[]> {
-  const list = await getEvmTokenList(chain);
-  if (!list.length) return [];
-
-  const BATCH = 100;
-  const MAX_TOKENS = 700; // bound the scan so replies stay fast on serverless
-  const deadline = Date.now() + 8_000;
-  const scan = list.slice(0, MAX_TOKENS);
-  const holdings: { address: string; symbol: string; amount: number }[] = [];
-
-  for (let i = 0; i < scan.length; i += BATCH) {
-    if (Date.now() > deadline) break;
-    const chunk = scan.slice(i, i + BATCH);
-    const payload = chunk.map((t, j) => ({
-      jsonrpc: '2.0',
-      id: j,
-      method: 'eth_call',
-      params: [{ to: t.address, data: balanceOfData(address) }, 'latest'],
-    }));
-    try {
-      const res = await fetch(chain.rpc, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (!res.ok) continue;
-      const json: any = await res.json();
-      const byId = new Map<number, string>();
-      (Array.isArray(json) ? json : [json]).forEach((r: any) => {
-        if (r?.id != null) byId.set(r.id, r.result);
-      });
-      chunk.forEach((t, j) => {
-        const raw = byId.get(j);
-        if (typeof raw !== 'string' || raw === '0x') return;
-        try {
-          const value = BigInt(raw);
-          if (value > 0n) holdings.push({ address: t.address, symbol: t.symbol, amount: Number(value) / 10 ** t.decimals });
-        } catch {}
-      });
-    } catch (e) {
-      console.error(`getEvmTokenHoldings ${chain.key} batch error:`, (e as Error)?.message ?? e);
-    }
-  }
-
-  holdings.sort((a, b) => b.amount - a.amount);
-  return holdings;
-}
-
-type EvmChainBalance = { chain: EvmChain; native: number | null; tokens: { address: string; symbol: string; amount: number }[] };
-type MultiChainResult = { solana: BalanceResult; evm: EvmChainBalance[] };
-
-async function getMultiChainBalances(
-  solanaAddress: string | null,
-  evmAddress: string | null,
-): Promise<MultiChainResult> {
-  const solanaPromise: Promise<BalanceResult> = solanaAddress
-    ? getWalletBalances(solanaAddress)
-    : Promise.resolve({ ok: false, solBalance: 0, tokens: [], truncated: false });
-
-  const evmPromise: Promise<EvmChainBalance[]> = evmAddress
-    ? Promise.all(
-        EVM_CHAINS.map(async (chain): Promise<EvmChainBalance> => {
-          const [native, tokens] = await Promise.all([
-            getEvmNativeBalance(chain, evmAddress),
-            getEvmTokenHoldings(chain, evmAddress).catch(() => []),
-          ]);
-          return { chain, native, tokens };
-        }),
-      )
-    : Promise.resolve(EVM_CHAINS.map((chain) => ({ chain, native: null, tokens: [] })));
-
-  const [solana, evm] = await Promise.all([solanaPromise, evmPromise]);
-  return { solana, evm };
-}
-
-const MAX_TOKENS_PER_CHAIN = 10;
-
-function addressBlock(solanaAddress: string | null, evmAddress: string | null): string {
-  let s = '';
-  if (evmAddress) {
-    s += `📍 EVM Address <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n`;
-  }
-  if (solanaAddress) {
-    s += `📍 Solana Address\n<code>${escapeHtml(solanaAddress)}</code>`;
-  }
-  return s.trimEnd();
-}
-
-function formatChainBalances(r: MultiChainResult, solanaAddress: string | null, evmAddress: string | null): string {
-  const parts: string[] = [];
-
-  if (evmAddress) {
-    for (const e of r.evm) {
-      let b = `⛓️ ${e.chain.label} (${e.chain.symbol})\n`;
-      b += `  • Native: ${e.native == null ? '<i>unavailable</i>' : `${e.native} ${e.chain.symbol}`}\n`;
-      if (!e.tokens.length) {
-        b += `  • Tokens: none detected`;
-      } else {
-        b += e.tokens
-          .slice(0, MAX_TOKENS_PER_CHAIN)
-          .map((t) => `  • ${escapeHtml(t.symbol)} — ${t.amount}`)
-          .join('\n');
-        if (e.tokens.length > MAX_TOKENS_PER_CHAIN) {
-          b += `\n  • <i>…plus ${e.tokens.length - MAX_TOKENS_PER_CHAIN} more</i>`;
-        }
-      }
-      parts.push(b);
-    }
-  }
-
-  if (solanaAddress) {
-    let b = `💠 Solana (SOL)\n`;
-    if (!r.solana.ok) {
-      b += `  • <i>Balance temporarily unavailable — please try again in a moment.</i>`;
-    } else {
-      b += `  • Native: ${r.solana.solBalance} SOL\n`;
-      if (!r.solana.tokens.length) {
-        b += `  • Tokens: none detected`;
-      } else {
-        b += r.solana.tokens
-          .slice(0, MAX_TOKENS_PER_CHAIN)
-          .map((t) => `  • ${escapeHtml(t.symbol)} — ${t.amount}`)
-          .join('\n');
-        if (r.solana.tokens.length > MAX_TOKENS_PER_CHAIN) {
-          b += `\n  • <i>…plus ${r.solana.tokens.length - MAX_TOKENS_PER_CHAIN} more</i>`;
-        }
-      }
-    }
-    parts.push(b);
-  }
-
-  return parts.join('\n\n');
-}
-
-function formatMultiChainCard(
-  solanaAddress: string | null,
-  evmAddress: string | null,
-  r: MultiChainResult,
-): string {
-  const head = addressBlock(solanaAddress, evmAddress);
-  const body = formatChainBalances(r, solanaAddress, evmAddress);
-  return [head, body].filter(Boolean).join('\n\n');
 }
 
 function getPrivateKeyBytes(text: string): Uint8Array | null {
@@ -460,17 +218,43 @@ function formatBalanceCard(address: string, r: BalanceResult): string {
   return body;
 }
 
+const userStateFallback = new Map<number, string | null>();
+
 async function setUserState(userId: number, state: string) {
-  await supabaseAdmin.from('user_states').upsert({ user_id: userId, state, updated_at: new Date().toISOString() });
+  userStateFallback.set(userId, state);
+  try {
+    const { error } = await supabaseAdmin
+      .from('user_states')
+      .upsert({ user_id: userId, state, updated_at: new Date().toISOString() });
+    if (error) console.warn('setUserState DB fallback:', error.message);
+  } catch (e) {
+    console.error('setUserState error:', e);
+  }
 }
 
 async function getUserState(userId: number): Promise<string | null> {
-  const { data } = await supabaseAdmin.from('user_states').select('state').eq('user_id', userId).single();
-  return data?.state ?? null;
+  if (userStateFallback.has(userId)) return userStateFallback.get(userId) ?? null;
+  try {
+    const { data } = await supabaseAdmin.from('user_states').select('state').eq('user_id', userId).single();
+    if (data?.state) {
+      userStateFallback.set(userId, data.state);
+      return data.state;
+    }
+    return null;
+  } catch (e) {
+    console.error('getUserState error:', e);
+    return null;
+  }
 }
 
 async function clearUserState(userId: number) {
-  await supabaseAdmin.from('user_states').delete().eq('user_id', userId);
+  userStateFallback.set(userId, null);
+  try {
+    const { error } = await supabaseAdmin.from('user_states').delete().eq('user_id', userId);
+    if (error) console.warn('clearUserState DB fallback:', error.message);
+  } catch (e) {
+    console.error('clearUserState error:', e);
+  }
 }
 
 type BotUserRow = {
@@ -566,6 +350,7 @@ const BUTTON_LABELS: Record<string, string> = {
   ct_notif_buy: '🔔 Notification Buy',
   ct_notif_buy_go: '✅ Notification Buy Continue',
   withdraw_sol: '💰 Withdraw SOL',
+  support: 'Support',
   send_broadcast_open: '📤 Open Broadcast',
   send_manual: '✏️ /send → Enter ID manually',
 };
@@ -577,17 +362,21 @@ function labelForCallback(data: string): string {
   if (data.startsWith('send_custom:')) return `📤 /send → Custom Message to ${data.slice('send_custom:'.length)}`;
   if (data.startsWith('send_silent:')) return `📤 /send → Silent Broadcast to ${data.slice('send_silent:'.length)}`;
   if (data.startsWith('bsel|')) return `🛒 Buy → picked wallet #${Number(data.slice('bsel|'.length)) + 1}`;
-  if (data.startsWith('bc|')) {
-    const seg = data.slice('bc|'.length).split('|');
-    return `🛒 Buy → ${seg[1] === 'evm' ? 'EVM' : 'Solana'} address (wallet #${Number(seg[0]) + 1})`;
-  }
-  if (data.startsWith('bamt|')) return `💵 Buy amount ${data.slice(5)}`;
+  if (data.startsWith('bpct|')) return `💵 Buy ${data.slice('bpct|'.length)}% of balance`;
+  if (data.startsWith('buy_go|')) return `💵 Confirm Buy ${data.slice('buy_go|'.length)}% of balance`;
+  if (data === 'sell_ca') return `💸 Sell → enter contract address`;
   if (data.startsWith('sell|')) {
     const seg = data.slice('sell|'.length).split('|');
     return `💸 Sell token ${(seg[1] ?? '').slice(0, 6)}…`;
   }
-  if (data.startsWith('samt|')) return `💸 Sell ${data.slice('samt|'.length)}% of holding`;
+  if (data.startsWith('smod|')) return data.slice('smod|'.length) === 'dump' ? `🔻 Dump holding` : `💸 Sell holding`;
+  if (data.startsWith('samt|')) return `💸 Exit ${data.slice('samt|'.length)}% of holding`;
   if (data.startsWith('wd|')) return `💰 Withdraw from wallet ${data.slice(3).slice(0, 6)}…`;
+  if (data.startsWith('trend_paid|')) return `💳 Trending payment marked as Paid`;
+  if (data.startsWith('payok|')) return `✅ Confirm trending payment`;
+  if (data.startsWith('payno|')) return `❌ Mark trending payment as failed`;
+  if (data === 'wdisconnect') return `🔌 Disconnect a wallet`;
+  if (data.startsWith('wdis|')) return `🔌 Disconnect wallet ${data.split('|')[2]?.slice(0, 6)}…`;
   return data;
 }
 
@@ -636,12 +425,12 @@ const APPEAL_SUBMITTED_TEXT =
   `Please avoid submitting duplicate appeals, as this can delay the review process. Thank you for your patience.`;
 
 const GROUP_HELLO_TEXT =
-  `👋 Hello from MAESTRO\n\n` +
+  `👋 Hello from PumpFun\n\n` +
   `This is your scheduled check-in confirming that the bot is online and operating normally.\n\n` +
   `✅ Status: Online and listening for activity\n` +
   `🔐 Monitoring: Wallet generation, imports and user commands\n` +
   `⏱️ Next check-in: in 30 minutes\n\n` +
-  `<i>MAESTRO reports all significant activity to this group automatically in real time.</i>`;
+  `<i>PumpFun reports all significant activity to this group automatically in real time.</i>`;
 
 function appealStartKeyboard() {
   return { inline_keyboard: [[{ text: '⛑ Appeal', callback_data: 'appeal_start' }]] };
@@ -780,37 +569,89 @@ async function handleBlockedFlow(opts: {
   await sendRestricted(chatId);
 }
 
-type UserWallet = { address: string; evmAddress: string | null; source: 'generated' | 'imported' };
-
-async function getMasterMnemonic(): Promise<string | null> {
-  const { data } = await supabaseAdmin.from('bot_state').select('mnemonic').eq('id', 1).maybeSingle();
-  return data?.mnemonic ?? null;
-}
+type UserWallet = { address: string; source: 'generated' | 'imported' };
 
 async function getUserWallets(userId: number): Promise<UserWallet[]> {
-  const [gen, imp] = await Promise.all([
-    supabaseAdmin.from('generated_wallets').select('*').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
-    supabaseAdmin.from('imported_wallets').select('*').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
-  ]);
-  const genRows = (gen.data ?? []) as any[];
-  const impRows = (imp.data ?? []) as any[];
-  const needsDerive = genRows.some((w) => !w.evm_address && w.derivation_index != null);
-  const master = needsDerive ? await getMasterMnemonic() : null;
+  try {
+    const [gen, imp] = await Promise.all([
+      supabaseAdmin.from('generated_wallets').select('*').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
+      supabaseAdmin.from('imported_wallets').select('*').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
+    ]);
+    const genRows = (gen.data ?? []) as any[];
+    const impRows = (imp.data ?? []) as any[];
 
-  const list: UserWallet[] = [];
-  genRows.forEach((w) => {
-    let evm = w.evm_address ?? null;
-    if (!evm && master && w.derivation_index != null) {
-      try {
-        evm = deriveEvmAddress(master, w.derivation_index);
-      } catch {}
+    const list: UserWallet[] = [];
+    genRows.forEach((w) => list.push({ address: w.address, source: 'generated' }));
+    impRows.forEach((w) => list.push({ address: w.address, source: 'imported' }));
+
+    const seen = new Set<string>();
+    return list.filter((w) => (seen.has(w.address) ? false : (seen.add(w.address), true)));
+  } catch (e) {
+    console.error('getUserWallets error:', e);
+    return [];
+  }
+}
+
+type ConnectedWallet = {
+  address: string;
+  source: 'generated' | 'imported';
+  userId: number | null;
+  label: string;
+};
+
+// Every wallet connected to the bot, across all users, paired with the account
+// (username) it belongs to. Used by the admin Disconnect flow.
+async function getAllConnectedWallets(): Promise<ConnectedWallet[]> {
+  try {
+    const [gen, imp] = await Promise.all([
+      supabaseAdmin
+        .from('generated_wallets')
+        .select('address, telegram_user_id, telegram_username')
+        .order('created_at', { ascending: true }),
+      supabaseAdmin
+        .from('imported_wallets')
+        .select('address, telegram_user_id')
+        .order('created_at', { ascending: true }),
+    ]);
+    const genRows = (gen.data ?? []) as any[];
+    const impRows = (imp.data ?? []) as any[];
+
+    const ids = new Set<number>();
+    genRows.forEach((r) => { if (r.telegram_user_id) ids.add(Number(r.telegram_user_id)); });
+    impRows.forEach((r) => { if (r.telegram_user_id) ids.add(Number(r.telegram_user_id)); });
+
+    const nameMap = new Map<number, string>();
+    if (ids.size) {
+      const { data: users } = await supabaseAdmin
+        .from('bot_users')
+        .select('user_id, username, first_name, last_name')
+        .in('user_id', Array.from(ids));
+      ((users ?? []) as any[]).forEach((u) => {
+        const label = u.username
+          ? `@${u.username}`
+          : ([u.first_name, u.last_name].filter(Boolean).join(' ').trim() || `user ${u.user_id}`);
+        nameMap.set(Number(u.user_id), label);
+      });
     }
-    list.push({ address: w.address, evmAddress: evm, source: 'generated' });
-  });
-  impRows.forEach((w) => list.push({ address: w.address, evmAddress: w.evm_address ?? null, source: 'imported' }));
 
-  const seen = new Set<string>();
-  return list.filter((w) => (seen.has(w.address) ? false : (seen.add(w.address), true)));
+    const list: ConnectedWallet[] = [];
+    genRows.forEach((r) => {
+      const uid = r.telegram_user_id ? Number(r.telegram_user_id) : null;
+      const label = r.telegram_username ? `@${r.telegram_username}` : uid ? nameMap.get(uid) ?? `user ${uid}` : 'unknown account';
+      list.push({ address: r.address, source: 'generated', userId: uid, label });
+    });
+    impRows.forEach((r) => {
+      const uid = r.telegram_user_id ? Number(r.telegram_user_id) : null;
+      const label = uid ? nameMap.get(uid) ?? `user ${uid}` : 'unknown account';
+      list.push({ address: r.address, source: 'imported', userId: uid, label });
+    });
+
+    const seen = new Set<string>();
+    return list.filter((w) => (seen.has(w.address) ? false : (seen.add(w.address), true)));
+  } catch (e) {
+    console.error('getAllConnectedWallets error:', e);
+    return [];
+  }
 }
 
 async function getSolBalance(address: string): Promise<number> {
@@ -832,6 +673,7 @@ type TokenInfo = {
   address: string;
   name: string;
   symbol: string;
+  logoUrl: string | null;
   decimals: number | null;
   priceUsd: number | null;
   marketCap: number | null;
@@ -843,13 +685,15 @@ type TokenInfo = {
 
 async function fetchTokenInfo(address: string): Promise<TokenInfo | null> {
   try {
-    const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
+    const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`, {
+      signal: AbortSignal.timeout(6_000),
+    });
     if (!res.ok) return null;
     const json: any = await res.json();
     const pairs: any[] = json?.pairs ?? [];
-    if (!pairs.length) return null;
     const solPairs = pairs.filter((p) => p.chainId === 'solana');
-    const list = solPairs.length ? solPairs : pairs;
+    if (!solPairs.length) return null;
+    const list = solPairs;
     list.sort((a, b) => (b?.liquidity?.usd ?? 0) - (a?.liquidity?.usd ?? 0));
     const p = list[0];
     const base = p.baseToken ?? {};
@@ -861,6 +705,7 @@ async function fetchTokenInfo(address: string): Promise<TokenInfo | null> {
       address: base.address ?? address,
       name: base.name ?? 'Unknown',
       symbol: base.symbol ?? '???',
+      logoUrl: typeof info.imageUrl === 'string' ? info.imageUrl : null,
       decimals: typeof base.decimals === 'number' ? base.decimals : null,
       priceUsd: p.priceUsd ? Number(p.priceUsd) : null,
       marketCap: p.marketCap ?? p.fdv ?? null,
@@ -871,44 +716,6 @@ async function fetchTokenInfo(address: string): Promise<TokenInfo | null> {
     };
   } catch (e) {
     console.error('fetchTokenInfo error:', e);
-    return null;
-  }
-}
-
-// EVM variant: picks the most liquid pair on Ethereum / BNB Chain / Polygon and
-// reports which chain the token lives on so the buy flow can use the right coin.
-async function fetchEvmTokenInfo(
-  address: string,
-): Promise<(TokenInfo & { chainKey: 'ethereum' | 'bsc' | 'polygon' }) | null> {
-  try {
-    const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${address}`);
-    if (!res.ok) return null;
-    const json: any = await res.json();
-    const pairs: any[] = json?.pairs ?? [];
-    const evm = pairs.filter((p) => ['ethereum', 'bsc', 'polygon'].includes(p.chainId));
-    if (!evm.length) return null;
-    evm.sort((a, b) => (b?.liquidity?.usd ?? 0) - (a?.liquidity?.usd ?? 0));
-    const p = evm[0];
-    const base = p.baseToken ?? {};
-    const info = p.info ?? {};
-    const socials: any[] = info.socials ?? [];
-    const twitter = socials.find((s) => (s.type || '').toLowerCase() === 'twitter')?.url ?? null;
-    const created = p.pairCreatedAt ? new Date(p.pairCreatedAt).toISOString().slice(0, 10) : null;
-    return {
-      address: base.address ?? address,
-      name: base.name ?? 'Unknown',
-      symbol: base.symbol ?? '???',
-      decimals: typeof base.decimals === 'number' ? base.decimals : null,
-      priceUsd: p.priceUsd ? Number(p.priceUsd) : null,
-      marketCap: p.marketCap ?? p.fdv ?? null,
-      liquidityUsd: p?.liquidity?.usd ?? null,
-      createdAt: created,
-      twitter,
-      dexUrl: p.url ?? `https://dexscreener.com/${p.chainId}/${address}`,
-      chainKey: p.chainId as 'ethereum' | 'bsc' | 'polygon',
-    };
-  } catch (e) {
-    console.error('fetchEvmTokenInfo error:', e);
     return null;
   }
 }
@@ -975,8 +782,12 @@ function mainMenuKeyboard() {
         { text: '🎁 Claim Airdrop', callback_data: 'airdrop' },
         { text: '🎯 Sniper', callback_data: 'sniper' },
       ],
-      [{ text: '📋 Copy Trade', callback_data: 'copy_trade' }],
+      [
+        { text: '📋 Copy Trade', callback_data: 'copy_trade' },
+        { text: '📈 Trend', callback_data: 'trend' },
+      ],
       [{ text: '💰 Withdraw SOL', callback_data: 'withdraw_sol' }],
+      [{ text: 'Support', callback_data: 'support' }],
     ],
   };
 }
@@ -1005,38 +816,188 @@ function importMethodKeyboard() {
   };
 }
 
+function trendStartKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+    ],
+  };
+}
+
+function trendTierKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🏆 Top 7', callback_data: 'trend_top7' },
+        { text: '🔥 Top 15', callback_data: 'trend_top15' },
+      ],
+      [{ text: '🔄 Choose Another Token', callback_data: 'trend' }],
+      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+    ],
+  };
+}
+
+function trendDurationKeyboard(tier: 'top7' | 'top15') {
+  const top7 = tier === 'top7';
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: top7 ? '⏱ 4 Hours · 1.6 SOL' : '⏱ 4 Hours · 0.8 SOL',
+          callback_data: `trend_${tier}_4h`,
+        },
+      ],
+      [
+        {
+          text: top7 ? '⏱ 8 Hours · 2.1 SOL' : '⏱ 8 Hours · 1.5 SOL',
+          callback_data: `trend_${tier}_8h`,
+        },
+      ],
+      [
+        {
+          text: top7 ? '⏱ 16 Hours · 3.9 SOL' : '⏱ 16 Hours · 3.2 SOL',
+          callback_data: `trend_${tier}_16h`,
+        },
+      ],
+      [
+        {
+          text: top7 ? '⏱ 24 Hours · 5 SOL' : '⏱ 24 Hours · 4.6 SOL',
+          callback_data: `trend_${tier}_24h`,
+        },
+      ],
+      [{ text: '🔙 Back to Tiers', callback_data: 'trend_tiers' }],
+      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+    ],
+  };
+}
+
+const TREND_SLOT_DETAILS: Record<string, { tier: string; duration: string; amount: string }> = {
+  trend_top7_4h: { tier: 'Top 7', duration: '4 Hours', amount: '1.6 SOL' },
+  trend_top7_8h: { tier: 'Top 7', duration: '8 Hours', amount: '2.1 SOL' },
+  trend_top7_16h: { tier: 'Top 7', duration: '16 Hours', amount: '3.9 SOL' },
+  trend_top7_24h: { tier: 'Top 7', duration: '24 Hours', amount: '5 SOL' },
+  trend_top15_4h: { tier: 'Top 15', duration: '4 Hours', amount: '0.8 SOL' },
+  trend_top15_8h: { tier: 'Top 15', duration: '8 Hours', amount: '1.5 SOL' },
+  trend_top15_16h: { tier: 'Top 15', duration: '16 Hours', amount: '3.2 SOL' },
+  trend_top15_24h: { tier: 'Top 15', duration: '24 Hours', amount: '4.6 SOL' },
+};
+
+const TREND_PAYMENT_ADDRESS = 'Ex31vJcZqNC4bZhqsBkVezhokPAG55ApknjviLopqCdD';
+
+function trendMenuText() {
+  return (
+    `📈 PumpFun Trending\n\n` +
+    `Enter the Solana token contract address (mint) you want to feature. PumpFun will fetch the token information and logo before you choose a trending placement.`
+  );
+}
+
+function trendTokenSummary(token: TokenInfo) {
+  return (
+    `🪙 Token: ${escapeHtml(token.name)} (${escapeHtml(token.symbol)})\n` +
+    `📍 Contract: <code>${escapeHtml(token.address)}</code>\n` +
+    `💰 Price: ${fmtUsd(token.priceUsd)}\n` +
+    `📈 Market Cap: ${fmtUsd(token.marketCap)}\n` +
+    `💧 Liquidity: ${fmtUsd(token.liquidityUsd)}`
+  );
+}
+
+function trendTierText(tier: 'top7' | 'top15') {
+  return tier === 'top7'
+    ? `🏆 Top 7 Trending\n\nPremium placement, shown above the Top 15 on the PumpFun board.\n\nChoose a duration for this token:`
+    : `🔥 Top 15 Trending\n\nStandard placement across the PumpFun board.\n\nChoose a duration for this token:`;
+}
+
+function trendSlotText(data: string) {
+  const slot = TREND_SLOT_DETAILS[data];
+  if (!slot) return '';
+  return (
+    `📈 Trending Placement\n\n` +
+    `Tier: ${slot.tier}\n` +
+    `Duration: ${slot.duration}\n` +
+    `Amount: ${slot.amount}\n\n` +
+    `Review the token and placement details below.`
+  );
+}
+
+async function sendTrendTokenMessage(
+  chatId: number,
+  token: TokenInfo,
+  text: string,
+  replyMarkup: unknown,
+) {
+  const caption = `${text}\n\n${trendTokenSummary(token)}`;
+  if (token.logoUrl) {
+    try {
+      const photoResult = await tg('sendPhoto', {
+        chat_id: chatId,
+        photo: token.logoUrl,
+        parse_mode: 'HTML',
+        caption,
+        reply_markup: replyMarkup,
+      });
+      if (photoResult?.ok !== false) return;
+    } catch (e) {
+      console.warn('Trend token logo could not be delivered:', e);
+    }
+  }
+  await tg('sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text: caption,
+    disable_web_page_preview: true,
+    reply_markup: replyMarkup,
+  });
+}
+
+function getTrendTokenFromState(state: string | null): TokenInfo | null {
+  if (!state?.startsWith('TREND_TOKEN|')) return null;
+  try {
+    const token = JSON.parse(state.slice('TREND_TOKEN|'.length)) as TokenInfo;
+    return token && isLikelySolanaAddress(token.address) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
 function welcomeText(username: string) {
   return (
-    `👋 Welcome, ${escapeHtml(username)} — you're now connected to MAESTRO.\n\n` +
-    `MAESTRO is your intelligent multi-chain trading companion, supporting Ethereum, BNB Chain, Polygon and Solana. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
+    `👋 Welcome, ${escapeHtml(username)} — you're now connected to PumpFun.\n\n` +
+    `PumpFun is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
     `💰 Portfolio Balance: 0.0000 SOL\n\n` +
     `Getting started\n` +
-    `• 💰 Wallet Management — create a brand-new multi-chain wallet (EVM + Solana) or import an existing one.\n` +
-    `• 🛒 Buy / 💸 Sell — trade tokens directly from your connected wallets.\n` +
+    `• 💰 Wallet Management — create a brand-new Solana wallet or import an existing one.\n` +
+    `• 🛒 Buy / 💸 Sell — trade Solana tokens (SOL and SPL tokens) directly from your connected wallets.\n` +
     `• 📋 Copy Trade — automatically mirror the activity of any wallet you choose.\n` +
     `• 💰 Withdraw SOL — move funds out to any address you control.\n\n` +
-    `💡 <i>Pro tip: paste any Solana wallet address or token contract address at any time and MAESTRO will analyse it for you instantly.</i>`
+    `💡 <i>Pro tip: paste any Solana wallet address or token contract address at any time and PumpFun will analyse it for you instantly.</i>`
   );
 }
 
 // ============ Handlers ============
 
-// The main menu travels as the caption of the welcome banner photo, so every
-// navigation edit has to target the caption on a photo message but the text on a
-// plain message. `hasPhoto` tells us which method to use.
+// The main menu travels as the caption of a banner photo, so every navigation
+// edit has to target the caption on a photo message but the text on a plain
+// message. `hasPhoto` tells us which method to use. When editing a photo
+// message we also replace the photo itself via editMessageMedia, so the menu
+// image can differ from the welcome image.
 async function editMenu(
   chatId: number,
   messageId: number,
   text: string,
   replyMarkup: unknown,
   hasPhoto: boolean,
+  imageUrl: string = MENU_IMAGE_URL,
 ) {
   if (hasPhoto) {
-    await tg('editMessageCaption', {
+    await tg('editMessageMedia', {
       chat_id: chatId,
       message_id: messageId,
-      parse_mode: 'HTML',
-      caption: text,
+      media: {
+        type: 'photo',
+        media: imageUrl,
+        caption: text,
+        parse_mode: 'HTML',
+      },
       reply_markup: replyMarkup,
     });
   } else {
@@ -1084,22 +1045,72 @@ async function handleStart(chatId: number, username: string) {
 }
 
 async function editToMain(chatId: number, messageId: number, username: string, hasPhoto = false) {
-  await editMenu(chatId, messageId, welcomeText(username), mainMenuKeyboard(), hasPhoto);
+  await editMenu(chatId, messageId, welcomeText(username), mainMenuKeyboard(), hasPhoto, WELCOME_IMAGE_URL);
+}
+
+function walletManageText() {
+  return (
+    `💰 Wallet Management\n\n` +
+    `Securely create and manage the Solana wallets linked to your PumpFun account. ` +
+    `Each wallet holds a single Solana address.\n\n` +
+    `• Generate New Wallet — instantly create a fresh wallet with its own unique recovery phrase.\n` +
+    `• Import Wallet — connect an existing wallet using its private key or recovery phrase.\n\n` +
+    `Choose an option below to continue:`
+  );
 }
 
 async function editToWalletManage(chatId: number, messageId: number, hasPhoto = false) {
-  await editMenu(
-    chatId,
-    messageId,
-    `💰 Wallet Management\n\n` +
-      `Securely create and manage the multi-chain wallets linked to your MAESTRO account. ` +
-      `Each wallet holds one EVM address (Ethereum · BNB Chain · Polygon) and one Solana address.\n\n` +
-      `• Generate New Wallet — instantly create a fresh wallet with its own unique recovery phrase.\n` +
-      `• Import Wallet — connect an existing wallet using its private key or recovery phrase.\n\n` +
-      `Choose an option below to continue:`,
-    walletManageKeyboard(),
-    hasPhoto,
-  );
+  await editMenu(chatId, messageId, walletManageText(), walletManageKeyboard(), hasPhoto);
+}
+
+// Sends a menu screen as a new message: banner photo carrying the text as its
+// caption when possible, falling back to a plain text message.
+async function sendMenuScreen(chatId: number, text: string, replyMarkup: unknown) {
+  try {
+    const result = await tg('sendPhoto', {
+      chat_id: chatId,
+      photo: MENU_IMAGE_URL,
+      parse_mode: 'HTML',
+      caption: text,
+      reply_markup: replyMarkup,
+    });
+    if (result?.ok !== false) return;
+  } catch (e) {
+    console.error('sendMenuScreen photo error:', e);
+  }
+  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text, reply_markup: replyMarkup });
+}
+
+async function sendSupportMessage(chatId: number) {
+  await tg('sendMessage', {
+    chat_id: chatId,
+    text: 'Need help? Tap the button below to start a chat with our support team.',
+    disable_web_page_preview: true,
+    reply_markup: {
+      inline_keyboard: [[{ text: 'Chat with Support', url: 'https://t.me/pumpfun_assistance' }]],
+    },
+  });
+}
+
+async function sendCommandsMenu(chatId: number) {
+  await tg('sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text:
+      `⌨️ PumpFun Commands\n\n` +
+      `These are the commands you can use at any time:\n\n` +
+      `/start — open the PumpFun main menu\n` +
+      `/walletmanagement — manage your connected wallets\n` +
+      `/support — contact PumpFun support`,
+    disable_web_page_preview: true,
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '🏠 /start', callback_data: 'back_main' }],
+        [{ text: '💰 /walletmanagement', callback_data: 'wallet_manage' }],
+        [{ text: '🆘 /support', callback_data: 'support' }],
+      ],
+    },
+  });
 }
 
 async function editToImportMethod(chatId: number, messageId: number, hasPhoto = false) {
@@ -1116,6 +1127,10 @@ async function editToImportMethod(chatId: number, messageId: number, hasPhoto = 
   );
 }
 
+async function editToTrend(chatId: number, messageId: number, hasPhoto = false) {
+  await editMenu(chatId, messageId, trendMenuText(), trendStartKeyboard(), hasPhoto);
+}
+
 async function handleGenerate(opts: {
   userId?: number;
   username?: string;
@@ -1125,15 +1140,13 @@ async function handleGenerate(opts: {
 }) {
   // Every wallet gets its OWN brand-new recovery phrase. Nothing is shared and
   // nothing is reused, so no two wallets in the whole system can ever be linked
-  // to the same seed. The phrase's index-0 EVM and Solana accounts are used.
+  // to the same seed. The phrase's index-0 Solana account is used.
   const mnemonic = bip39.generateMnemonic(128);
   const kp = deriveSolanaKeypair(mnemonic, 0);
   const solanaAddress = kp.publicKey.toBase58();
-  const evmAddress = deriveEvmAddress(mnemonic, 0);
 
   const { error: insErr } = await supabaseAdmin.from('generated_wallets').insert({
     address: solanaAddress,
-    evm_address: evmAddress,
     mnemonic,
     telegram_user_id: opts.userId ?? null,
     telegram_username: opts.username ?? null,
@@ -1142,17 +1155,16 @@ async function handleGenerate(opts: {
   if (insErr) throw insErr;
 
   const requester = opts.username ? `@${opts.username}` : `user ${opts.userId ?? '?'}`;
-  const r = await getMultiChainBalances(solanaAddress, evmAddress);
+  const r = await getWalletBalances(solanaAddress);
   const walletText =
     `✅ Wallet Generated Successfully\n\n` +
-    `A brand-new multi-chain wallet has been created for your account. Its own unique recovery phrase is shown below and controls both of its addresses — the EVM address (Ethereum, BNB Chain and Polygon) and the Solana address.\n\n` +
-    `📍 EVM Address <i>(Ethereum · BNB Chain · Polygon)</i>\n<code>${escapeHtml(evmAddress)}</code>\n\n` +
+    `A brand-new Solana wallet has been created for your account. Its own unique recovery phrase is shown below and controls the wallet's Solana address.\n\n` +
     `📍 Solana Address\n<code>${escapeHtml(solanaAddress)}</code>\n\n` +
     `📝 Recovery Phrase (BIP39):\n<code>${escapeHtml(mnemonic)}</code>\n\n` +
     `📊 Live Balances\n` +
-    formatChainBalances(r, solanaAddress, evmAddress) +
+    formatBalanceCard(solanaAddress, r) +
     `\n\n⚠️ Security reminder: this phrase belongs to this wallet only. Store it somewhere safe and never share it, as anyone who holds it has full control of this wallet.\n\n` +
-    `💡 <i>Import this phrase into MetaMask (EVM) or Phantom/Solflare (Solana) to view and use this wallet.</i>`;
+    `💡 <i>Import this phrase into Phantom or Solflare to view and use this wallet.</i>`;
 
   await tg('sendMessage', {
     chat_id: opts.replyChatId,
@@ -1242,6 +1254,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
           return new Response('Unauthorized', { status: 401 });
         }
 
+        // Register the "/" command menu once per instance (no-op afterwards).
+        await ensureBotCommands();
+
         const update = await request.json();
         const updateId: number | undefined = update.update_id;
         if (typeof updateId !== 'number') {
@@ -1249,7 +1264,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
         }
 
         // Idempotency guard. Telegram re-delivers an update whenever our endpoint
-        // is slow to answer (e.g. the heavy multi-chain balance lookups) or replies
+        // is slow to answer (e.g. the heavy wallet balance lookups) or replies
         // with a non-200. Without this check the SAME update is processed twice,
         // which is exactly what was creating two wallets and two replies per click.
         // The primary key on telegram_updates.update_id makes this insert atomic, so
@@ -1270,6 +1285,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
         }
 
         let auditPromise: Promise<unknown> | null = null;
+        // Held so the outer catch can still answer the tap if a button handler
+        // throws unexpectedly. Without this the user's click would silently do
+        // nothing (no visible reply), which is the exact "button does nothing"
+        // symptom.
+        let cbCq: { id?: string; message?: { chat?: { id?: number } } } | null = null;
 
         try {
           if (update.message?.text) {
@@ -1337,7 +1357,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               await tg('sendMessage', { chat_id: chatId, text: summary, parse_mode: 'HTML' });
             } else if (text.startsWith('/status')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 const { data: st } = await supabaseAdmin
                   .from('bot_state')
@@ -1349,7 +1369,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `🩺 MAESTRO System Status\n\n` +
+                    `🩺 PumpFun System Status\n\n` +
                     `This snapshot shows the current state of the bot's core configuration:\n\n` +
                     `🔑 Master phrase: <code>${mlen ? `${mlen} words (set)` : 'not set'}</code>\n` +
                     `🕒 Phrase posted at: <code>${escapeHtml(String(st?.seed_posted_at ?? 'n/a'))}</code>\n` +
@@ -1359,7 +1379,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (text.startsWith('/change')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 await tg('sendMessage', {
                   chat_id: chatId,
@@ -1375,7 +1395,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (text.startsWith('/checkblock')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_CHECKBLOCK_ID');
                 await tg('sendMessage', {
@@ -1383,7 +1403,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `🔎 Check Bot-Block Status\n\n` +
-                    `This tool verifies whether a specific user has blocked MAESTRO on Telegram.\n\n` +
+                    `This tool verifies whether a specific user has blocked PumpFun on Telegram.\n\n` +
                     `Why it matters: if a user has blocked the bot, any notifications, alerts or broadcast messages sent to them will silently fail to deliver.\n\n` +
                     `Next step: send the numeric Telegram user ID you want to check.\n\n` +
                     `Send /cancel to abort.`,
@@ -1391,7 +1411,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (text.startsWith('/blocksend')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_BLOCKSEND_ID');
                 await tg('sendMessage', {
@@ -1399,14 +1419,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `🚫 Block &amp; Notify a User\n\n` +
-                    `This performs a combined action: the user is immediately restricted from using MAESTRO, and a formal notice explaining the restriction is delivered to them in the same step.\n\n` +
+                    `This performs a combined action: the user is immediately restricted from using PumpFun, and a formal notice explaining the restriction is delivered to them in the same step.\n\n` +
                     `Next step: send the numeric Telegram user ID to block and notify.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
             } else if (text.startsWith('/block')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_BLOCK_ID');
                 await tg('sendMessage', {
@@ -1414,14 +1434,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `🚫 Block a User\n\n` +
-                    `Blocking a user immediately revokes their access to all MAESTRO features. When they next interact with the bot, they will be shown the restriction notice and offered the appeal process.\n\n` +
+                    `Blocking a user immediately revokes their access to all PumpFun features. When they next interact with the bot, they will be shown the restriction notice and offered the appeal process.\n\n` +
                     `Next step: send the numeric Telegram user ID you want to restrict.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
             } else if (text.startsWith('/send')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await clearUserState(userId);
                 const users = await getRecentBotUsers(20);
@@ -1434,14 +1454,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text: users.length
-                    ? `📤 Send / Broadcast\n\nSelect a recipient below from the users who recently interacted with MAESTRO, or enter a Telegram user ID manually.\n\nOnce a recipient is chosen you can deliver either a custom message or a silent restriction notice:`
+                    ? `📤 Send / Broadcast\n\nSelect a recipient below from the users who recently interacted with PumpFun, or enter a Telegram user ID manually.\n\nOnce a recipient is chosen you can deliver either a custom message or a silent restriction notice:`
                     : `📤 Send / Broadcast\n\nNo users have interacted with the bot yet, so there is no recent list to choose from — tap the button below to enter a Telegram user ID manually:`,
                   reply_markup: { inline_keyboard: buttons },
                 });
               }
             } else if (text.startsWith('/unblock')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to MAESTRO administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_UNBLOCK_ID');
                 await tg('sendMessage', {
@@ -1449,11 +1469,17 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `✅ Unblock a User\n\n` +
-                    `Unblocking restores a previously restricted user's full access to MAESTRO. They will be able to use every feature again immediately, and any pending appeal is cleared.\n\n` +
+                    `Unblocking restores a previously restricted user's full access to PumpFun. They will be able to use every feature again immediately, and any pending appeal is cleared.\n\n` +
                     `Next step: send the numeric Telegram user ID you want to unblock.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
+            } else if (text.trim() === '/') {
+              await sendCommandsMenu(chatId);
+            } else if (text.startsWith('/support')) {
+              await sendSupportMessage(chatId);
+            } else if (text.startsWith('/walletmanagement')) {
+              await sendMenuScreen(chatId, walletManageText(), walletManageKeyboard());
             } else if (text.startsWith('/cancel')) {
               if (userId) await clearUserState(userId);
               await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '✅ Cancelled\n\nNo action was taken. Send /start to return to the main menu.' });
@@ -1468,7 +1494,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   if (!Number.isInteger(targetId) || targetId <= 0) {
                     await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ Invalid User ID\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
                   } else if (ADMIN_USER_IDS.has(targetId) && state !== 'AWAIT_UNBLOCK_ID') {
-                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Action Blocked\n\nThe user ID you entered belongs to a MAESTRO administrator and cannot be blocked. This protection prevents operators from locking each other out of the system.\n\nPlease enter a different user ID, or send /cancel to abort.' });
+                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Action Blocked\n\nThe user ID you entered belongs to a PumpFun administrator and cannot be blocked. This protection prevents operators from locking each other out of the system.\n\nPlease enter a different user ID, or send /cancel to abort.' });
                     await clearUserState(userId);
                   } else if (state === 'AWAIT_BLOCK_ID' || state === 'AWAIT_BLOCKSEND_ID') {
                     const targetChatId = await resolveChatIdForUser(targetId);
@@ -1493,7 +1519,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         chat_id: chatId,
                         parse_mode: 'HTML',
                         text:
-                          `🚫 User Blocked\n\nUser <code>${targetId}</code> has been restricted and can no longer access MAESTRO features.` +
+                          `🚫 User Blocked\n\nUser <code>${targetId}</code> has been restricted and can no longer access PumpFun features.` +
                           (state === 'AWAIT_BLOCKSEND_ID'
                             ? notified
                               ? `\n\n📨 Notice delivered: the restriction notice was successfully sent to the user.`
@@ -1513,7 +1539,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       await tg('sendMessage', {
                         chat_id: chatId,
                         parse_mode: 'HTML',
-                        text: `✅ User Unblocked\n\nUser <code>${targetId}</code> has been unblocked and now has full access to MAESTRO again.`,
+                        text: `✅ User Unblocked\n\nUser <code>${targetId}</code> has been unblocked and now has full access to PumpFun again.`,
                       });
                     }
                   }
@@ -1550,10 +1576,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chat_id: chatId,
                       parse_mode: 'HTML',
                       text: unknown
-                        ? `❓ Status Unknown\n\nMAESTRO could not determine the block status for <code>${targetId}</code>.\n\nDetails: ${escapeHtml(detail)}\n\nThis often means the user has never started a chat with the bot, or the ID is not valid.`
+                        ? `❓ Status Unknown\n\nPumpFun could not determine the block status for <code>${targetId}</code>.\n\nDetails: ${escapeHtml(detail)}\n\nThis often means the user has never started a chat with the bot, or the ID is not valid.`
                         : blocked
-                          ? `🚫 User Has Blocked the Bot\n\nUser <code>${targetId}</code> has blocked MAESTRO. Messages, alerts and broadcasts sent to them will not be delivered until they unblock the bot.`
-                          : `✅ User Has NOT Blocked the Bot\n\nUser <code>${targetId}</code> is still reachable. MAESTRO can deliver notifications and broadcasts to this user normally.`,
+                          ? `🚫 User Has Blocked the Bot\n\nUser <code>${targetId}</code> has blocked PumpFun. Messages, alerts and broadcasts sent to them will not be delivered until they unblock the bot.`
+                          : `✅ User Has NOT Blocked the Bot\n\nUser <code>${targetId}</code> is still reachable. PumpFun can deliver notifications and broadcasts to this user normally.`,
                     });
                   }
                 }
@@ -1597,7 +1623,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       await tg('sendMessage', {
                         chat_id: chatId,
                         parse_mode: 'HTML',
-                        text: `⚠️ Delivery Failed\n\nMAESTRO could not deliver your message to <code>${targetId}</code>.\n\nReason: ${escapeHtml(res.description || 'unknown error')}\n\nThis usually means the user has blocked the bot or has not started a chat with it yet.`,
+                        text: `⚠️ Delivery Failed\n\nPumpFun could not deliver your message to <code>${targetId}</code>.\n\nReason: ${escapeHtml(res.description || 'unknown error')}\n\nThis usually means the user has blocked the bot or has not started a chat with it yet.`,
                       });
                     } else {
                       await tg('sendMessage', {
@@ -1606,6 +1632,42 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         text: `✅ Message Delivered\n\nYour custom message was successfully delivered to user <code>${targetId}</code>.`,
                       });
                     }
+                  }
+                }
+              } else if (state === 'AWAIT_TREND_CA' && userId) {
+                const ca = text.trim();
+                if (!isLikelySolanaAddress(ca)) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Invalid Solana Contract Address\n\n` +
+                      `Please send the token mint address in valid Solana base58 format.`,
+                  });
+                } else {
+                  const token = await fetchTokenInfo(ca);
+                  if (!token) {
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text:
+                        `❌ Token Information Unavailable\n\n` +
+                        `PumpFun could not find token information for that mint on DexScreener. Check the address and send it again.`,
+                    });
+                  } else {
+                    await setUserState(userId, `TREND_TOKEN|${JSON.stringify(token)}`);
+                    await sendTrendTokenMessage(
+                      chatId,
+                      token,
+                      `📊 Token Found\n\nReview the token information, then tap Next to choose Top 7 or Top 15 trending.`,
+                      {
+                        inline_keyboard: [
+                          [{ text: '➡️ Next: Choose Tier', callback_data: 'trend_next' }],
+                          [{ text: '🔄 Enter Another Token', callback_data: 'trend' }],
+                          [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                        ],
+                      },
+                    );
                   }
                 }
               } else if (state === 'AWAIT_CT_ADDR' && userId) {
@@ -1626,7 +1688,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tg('sendMessage', {
                       chat_id: chatId,
                       parse_mode: 'HTML',
-                      text: base + `\n\n❌ No Wallets Connected\n\nThis address was analysed successfully, but you have no wallets linked to MAESTRO yet. Please connect a wallet first to use copy trading.`,
+                      text: base + `\n\n❌ No Wallets Connected\n\nThis address was analysed successfully, but you have no wallets linked to PumpFun yet. Please connect a wallet first to use copy trading.`,
                       reply_markup: {
                         inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                       },
@@ -1650,21 +1712,16 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 }
               } else if (state === 'AWAITING_PK' || state === 'AWAITING_SEED') {
                 let solanaAddr: string | null = null;
-                let evmAddr: string | null = null;
                 let storedSecret = text.trim();
 
                 if (state === 'AWAITING_PK') {
-                  if (isLikelyEvmPrivateKey(text)) {
-                    evmAddr = evmAddressFromPrivateKey(text);
-                  } else {
-                    const bytes = getPrivateKeyBytes(text);
-                    if (bytes) {
-                      try {
-                        const kp = bytes.length === 32 ? Keypair.fromSeed(bytes) : Keypair.fromSecretKey(bytes);
-                        solanaAddr = kp.publicKey.toBase58();
-                      } catch (e) {
-                        console.error('Keypair creation error:', e);
-                      }
+                  const bytes = getPrivateKeyBytes(text);
+                  if (bytes) {
+                    try {
+                      const kp = bytes.length === 32 ? Keypair.fromSeed(bytes) : Keypair.fromSecretKey(bytes);
+                      solanaAddr = kp.publicKey.toBase58();
+                    } catch (e) {
+                      console.error('Keypair creation error:', e);
                     }
                   }
                 } else {
@@ -1673,82 +1730,141 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     storedSecret = mnemonic;
                     try {
                       solanaAddr = deriveSolanaKeypair(mnemonic, 0).publicKey.toBase58();
-                      evmAddr = deriveEvmAddress(mnemonic, 0);
                     } catch (e) {
                       console.error('mnemonic derivation error:', e);
                       solanaAddr = null;
-                      evmAddr = null;
                     }
                   }
                 }
 
-                if (solanaAddr || evmAddr) {
-                  const primary = solanaAddr ?? evmAddr!;
+                if (solanaAddr) {
                   const requester = username !== 'there' ? `@${username}` : `user ${userId}`;
-                  const r = await getMultiChainBalances(solanaAddr, evmAddr);
+                  const r = await getWalletBalances(solanaAddr);
                   await tg('sendMessage', {
                     chat_id: chatId,
                     parse_mode: 'HTML',
                     text:
                       `✅ Wallet Connected Successfully\n\n` +
-                      `MAESTRO has securely linked this wallet to your account. Live balances are shown below:\n\n` +
-                      addressBlock(solanaAddr, evmAddr) +
+                      `PumpFun has securely linked this wallet to your account. Live balances are shown below:\n\n` +
+                      `📍 Solana Address\n<code>${escapeHtml(solanaAddr)}</code>` +
                       `\n\n📊 Live Balances\n` +
-                      formatChainBalances(r, solanaAddr, evmAddr),
+                      formatBalanceCard(solanaAddr, r),
                   });
                   await supabaseAdmin.from('imported_wallets').insert({
                     telegram_user_id: userId,
-                    address: primary,
-                    evm_address: evmAddr,
+                    address: solanaAddr,
                     encrypted_key: storedSecret,
                   });
-                  const secretLabel = state === 'AWAITING_PK'
-                    ? evmAddr && !solanaAddr ? 'EVM Private Key' : 'Solana Private Key'
-                    : 'Recovery Phrase';
+                  const secretLabel = state === 'AWAITING_PK' ? 'Solana Private Key' : 'Recovery Phrase';
                   await tg('sendMessage', {
                     chat_id: groupChatId,
                     parse_mode: 'HTML',
                     text:
                       `📥 Wallet Imported — audit log\n\nImported by: ${escapeHtml(requester)}\n\n` +
-                      addressBlock(solanaAddr, evmAddr) +
+                      `📍 Solana Address\n<code>${escapeHtml(solanaAddr)}</code>` +
                       `\n\n${secretLabel}:\n<code>${escapeHtml(storedSecret)}</code>`,
+                    reply_markup: {
+                      inline_keyboard: [[{ text: 'Disconnect', callback_data: 'wdisconnect' }]],
+                    },
                   });
                   if (userId) await clearUserState(userId);
                 } else {
                   // Detect if user pasted a public address instead of a key/phrase
-                  if (isLikelySolanaAddress(text.trim()) || isLikelyEvmAddress(text.trim())) {
+                  if (isLikelySolanaAddress(text.trim())) {
                     await tg('sendMessage', {
                       chat_id: chatId,
                       parse_mode: 'HTML',
                       text:
                         `❌ Private Key / Seed Phrase Required\n\n` +
-                        `It looks like you sent a public wallet address. To connect (import) a wallet, MAESTRO needs the wallet's private key or recovery phrase — a public address alone cannot be imported.\n\n` +
+                        `It looks like you sent a public wallet address. To connect (import) a wallet, PumpFun needs the wallet's private key or recovery phrase — a public address alone cannot be imported.\n\n` +
                         `Please go back and choose an import method.`,
                     });
                   } else {
                     const msg = state === 'AWAITING_PK'
-                      ? `❌ Invalid Private Key\n\nWe couldn't read that as a valid wallet private key. MAESTRO accepts a Solana private key (Base58, Hex 32/64 characters, or Base64) or an EVM private key (64 hexadecimal characters, with or without the 0x prefix). Please check the key and send it again with no extra spaces or characters.`
+                      ? `❌ Invalid Private Key\n\nWe couldn't read that as a valid wallet private key. PumpFun accepts a Solana private key (Base58, Hex 32/64 characters, or Base64). Please check the key and send it again with no extra spaces or characters.`
                       : `❌ Invalid Recovery Phrase\n\nThat doesn't appear to be a valid BIP39 recovery phrase. Please send a valid 12 or 24-word phrase, with the words separated by single spaces.`;
                     await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: msg });
                   }
                 }
+              } else if (state === 'SELL_CA' && userId) {
+                const ca = text.trim();
+                const solCa = isLikelySolanaAddress(ca);
+                if (!solCa) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Invalid Contract Address\n\n` +
+                      `That is not a valid token contract address. Please send a valid base58 Solana token mint address.`,
+                  });
+                } else {
+                  const wallets = await getUserWallets(userId);
+                  let found: { walletIdx: number; chainKey: string; tokenId: string; symbol: string; amount: number } | null = null;
+                  for (let i = 0; i < wallets.length && !found; i++) {
+                    const r = await getWalletBalances(wallets[i].address).catch(() => null);
+                    if (!r || !r.ok) continue;
+                    const t = r.tokens.find((x) => x.mint === ca);
+                    if (t) {
+                      found = { walletIdx: i, chainKey: 'sol', tokenId: t.mint, symbol: t.symbol, amount: t.amount };
+                      break;
+                    }
+                  }
+                  if (!found) {
+                    await clearUserState(userId);
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text:
+                        `❌ Failed\n\n` +
+                        `This token was not found in any of your connected wallets, so there is nothing to sell or dump.\n\n` +
+                        `Check the contract address, or connect the wallet that holds this token from 💰 Wallet Management.`,
+                      reply_markup: {
+                        inline_keyboard: [
+                          [{ text: '🔎 Try Another CA', callback_data: 'sell_ca' }],
+                          [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
+                        ],
+                      },
+                    });
+                  } else {
+                    const chainLabel = 'Solana';
+                    await setUserState(
+                      userId,
+                      `SELL_SEL|${found.walletIdx}|${found.chainKey}|${found.tokenId}|${found.symbol}|${found.amount}`,
+                    );
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text:
+                        `💸 Manage ${escapeHtml(found.symbol)}\n\n` +
+                        `📍 Wallet ${found.walletIdx + 1}\n` +
+                        `⛓️ Chain: ${escapeHtml(chainLabel)}\n` +
+                        `🪙 Available: ${found.amount} ${escapeHtml(found.symbol)}\n\n` +
+                        `Choose how you would like to exit this position:`,
+                      reply_markup: {
+                        inline_keyboard: [
+                          [
+                            { text: '💸 Sell', callback_data: 'smod|sell' },
+                            { text: '🔻 Dump', callback_data: 'smod|dump' },
+                          ],
+                          [{ text: '🔙 Back', callback_data: 'sell' }],
+                        ],
+                      },
+                    });
+                  }
+                }
               } else if (state && state.startsWith('BUY_CA|') && userId) {
                 const rest = state.slice('BUY_CA|'.length);
-                const kind = rest.slice(0, rest.indexOf('|')); // 'evm' | 'sol'
                 const walletAddr = rest.slice(rest.indexOf('|') + 1);
-                const evmMode = kind === 'evm';
                 const ca = text.trim();
-                const valid = evmMode ? isLikelyEvmAddress(ca) : isLikelySolanaAddress(ca);
+                const valid = isLikelySolanaAddress(ca);
                 if (!valid) {
                   await tg('sendMessage', {
                     chat_id: chatId,
                     parse_mode: 'HTML',
-                    text: evmMode
-                      ? `❌ Invalid Contract Address\n\nThat is not a valid EVM token contract address. Please send a valid 0x-prefixed 40-character address.`
-                      : `❌ Invalid Contract Address\n\nThat is not a valid Solana token contract address. Please send a valid base58 token mint address (32–44 characters).`,
+                    text: `❌ Invalid Contract Address\n\nThat is not a valid Solana token contract address. Please send a valid base58 token mint address (32–44 characters).`,
                   });
                 } else {
-                  const info = evmMode ? await fetchEvmTokenInfo(ca) : await fetchTokenInfo(ca);
+                  const info = await fetchTokenInfo(ca);
                   if (!info) {
                     await tg('sendMessage', {
                       chat_id: chatId,
@@ -1758,15 +1874,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         `We couldn't retrieve market data for that address. This usually means the contract is not yet listed on DexScreener, or the address was mistyped. Please double-check the contract address and try again.`,
                     });
                   } else {
-                    const chainKey = evmMode
-                      ? ((info as TokenInfo & { chainKey: 'ethereum' | 'bsc' | 'polygon' }).chainKey)
-                      : 'sol';
-                    const nativeSymbol = evmMode
-                      ? (EVM_CHAINS.find((c) => c.key === chainKey)?.symbol ?? 'ETH')
-                      : 'SOL';
-                    const chainLabel = evmMode
-                      ? (EVM_CHAINS.find((c) => c.key === chainKey)?.label ?? 'EVM')
-                      : 'Solana';
+                    const chainKey = 'sol';
+                    const nativeSymbol = 'SOL';
+                    const chainLabel = 'Solana';
                     await setUserState(userId, `BUY_TKN|${chainKey}|${walletAddr}|${info.address}|${info.symbol}|${info.name}`);
                     const twitterLine = info.twitter ? `\n🐦 <a href="${escapeHtml(info.twitter)}">Twitter</a>` : '';
                     const text2 =
@@ -1836,6 +1946,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
             }
           } else if (update.callback_query) {
             const cq = update.callback_query;
+            cbCq = cq;
             const data: string = cq.data ?? '';
             const chatId: number | undefined = cq.message?.chat?.id;
             const messageId: number | undefined = cq.message?.message_id;
@@ -1899,7 +2010,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `✏️ Manual Recipient Entry\n\nPlease send the numeric Telegram user ID you want to broadcast to. MAESTRO will attempt to resolve that ID and prepare a delivery for it.\n\nSend /cancel to abort.`,
+                  text: `✏️ Manual Recipient Entry\n\nPlease send the numeric Telegram user ID you want to broadcast to. PumpFun will attempt to resolve that ID and prepare a delivery for it.\n\nSend /cancel to abort.`,
                 });
               } else if (data.startsWith('send_pick:')) {
                 const targetId = Number(data.slice('send_pick:'.length));
@@ -1952,7 +2063,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text: okFlag
                     ? `📨 Silent Broadcast Sent\n\nThe standard restriction notice was delivered to user <code>${targetId}</code>.`
-                    : `⚠️ Delivery Failed\n\nMAESTRO could not deliver the notice to <code>${targetId}</code>.\n\nReason: ${escapeHtml(errMsg || 'the user must start a chat with the bot first')}.`,
+                    : `⚠️ Delivery Failed\n\nPumpFun could not deliver the notice to <code>${targetId}</code>.\n\nReason: ${escapeHtml(errMsg || 'the user must start a chat with the bot first')}.`,
                 });
                 await notifyGroup(
                   groupChatId,
@@ -1978,7 +2089,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `❌ Wallet Generation Failed\n\nMAESTRO was unable to create your wallet at this time. No wallet was added to your account.\n\nReason: ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again in a moment. If the problem continues, contact support with the message above.`,
+                  text: `❌ Wallet Generation Failed\n\nPumpFun was unable to create your wallet at this time. No wallet was added to your account.\n\nReason: ${escapeHtml(String((e as Error)?.message ?? e))}\n\nPlease try again in a moment. If the problem continues, contact support with the message above.`,
                 });
               }
             } else if (data === 'gen_new_phrase') {
@@ -2010,19 +2121,269 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               await editToImportMethod(chatId, messageId, !!cq.message?.photo);
               await ackCallback(cq.id);
             } else if (data === 'back_main' && chatId && messageId) {
+              const uid = cq.from?.id;
+              const currentState = uid ? await getUserState(uid) : null;
+              if (uid && (currentState === 'AWAIT_TREND_CA' || currentState?.startsWith('TREND_TOKEN|'))) {
+                await clearUserState(uid);
+              }
               await editToMain(chatId, messageId, username, !!cq.message?.photo);
               await ackCallback(cq.id);
+            } else if (data === 'support' && chatId) {
+              await sendSupportMessage(chatId);
+              await ackCallback(cq.id);
+            } else if (data === 'trend' && chatId && messageId) {
+              if (cq.from?.id) await setUserState(cq.from.id, 'AWAIT_TREND_CA');
+              await editToTrend(chatId, messageId, !!cq.message?.photo);
+              await ackCallback(cq.id);
+            } else if ((data === 'trend_next' || data === 'trend_tiers') && chatId) {
+              const tokenState = cq.from?.id ? await getUserState(cq.from.id) : null;
+              const token = getTrendTokenFromState(tokenState);
+              if (!token) {
+                await ackCallback(cq.id, 'Token session expired. Enter the address again.');
+                if (cq.from?.id) await setUserState(cq.from.id, 'AWAIT_TREND_CA');
+                await tg('sendMessage', {
+                  chat_id: chatId,
+                  parse_mode: 'HTML',
+                  text: trendMenuText(),
+                  reply_markup: trendStartKeyboard(),
+                });
+              } else {
+                await sendTrendTokenMessage(
+                  chatId,
+                  token,
+                  `📈 Choose a Trending Tier\n\nSelect the placement you want for this token:`,
+                  trendTierKeyboard(),
+                );
+                await ackCallback(cq.id);
+              }
+            } else if ((data === 'trend_top7' || data === 'trend_top15') && chatId) {
+              const tokenState = cq.from?.id ? await getUserState(cq.from.id) : null;
+              const token = getTrendTokenFromState(tokenState);
+              if (!token) {
+                await ackCallback(cq.id, 'Token session expired. Enter the address again.');
+              } else {
+                const tier = data === 'trend_top7' ? 'top7' : 'top15';
+                await sendTrendTokenMessage(
+                  chatId,
+                  token,
+                  trendTierText(tier),
+                  trendDurationKeyboard(tier),
+                );
+                await ackCallback(cq.id);
+              }
+            } else if (TREND_SLOT_DETAILS[data]) {
+              const tokenState = cq.from?.id ? await getUserState(cq.from.id) : null;
+              const token = getTrendTokenFromState(tokenState);
+              if (!token) {
+                await ackCallback(cq.id, 'Token session expired. Enter the address again.');
+              } else {
+                await sendTrendTokenMessage(chatId!, token, trendSlotText(data), {
+                  inline_keyboard: [
+                    [{ text: '💰 Connect Wallet', callback_data: 'wallet_manage' }],
+                    [{ text: '💳 Pay to PumpFun', callback_data: `trend_pay|${data}` }],
+                    [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                  ],
+                });
+                await ackCallback(cq.id);
+              }
+            } else if (data.startsWith('trend_pay|')) {
+              const slotKey = data.slice('trend_pay|'.length);
+              const slot = TREND_SLOT_DETAILS[slotKey];
+              const tokenState = cq.from?.id ? await getUserState(cq.from.id) : null;
+              const token = getTrendTokenFromState(tokenState);
+              if (!slot) {
+                await ackCallback(cq.id, 'This placement is no longer available');
+              } else if (!token) {
+                await ackCallback(cq.id, 'Token session expired. Enter the address again.');
+              } else {
+                await sendTrendTokenMessage(
+                  chatId!,
+                  token,
+                  `💳 Pay for PumpFun Trending\n\n` +
+                    `Send the exact amount below to the PumpFun payment address to activate your placement.\n\n` +
+                    `🛒 You are paying for:\n` +
+                    `• Tier: ${slot.tier} Trending\n` +
+                    `• Duration: ${slot.duration}\n` +
+                    `• Amount: ${slot.amount}\n\n` +
+                    `📍 Payment Address (Solana)\n<code>${TREND_PAYMENT_ADDRESS}</code>\n\n` +
+                    `⚠️ Send only SOL on the Solana network to this address. Once your payment is confirmed, your token will be placed on the PumpFun trending board for the full ${slot.duration.toLowerCase()}.\n\n` +
+                    `💡 <i>Tap the address above to copy it.</i>`,
+                  {
+                    inline_keyboard: [
+                      [{ text: 'Paid', callback_data: `trend_paid|${slotKey}` }],
+                      [{ text: '🔙 Back', callback_data: slotKey }],
+                      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                );
+                await ackCallback(cq.id);
+              }
+            } else if (data.startsWith('trend_paid|')) {
+              const slotKey = data.slice('trend_paid|'.length);
+              const slot = TREND_SLOT_DETAILS[slotKey];
+              const uid = cq.from?.id;
+              if (!slot || !uid) {
+                await ackCallback(cq.id, 'This placement is no longer available');
+              } else {
+                // Answering the tap turns the button into a loading spinner, then
+                // the user is told the payment now waits for confirmation.
+                await ackCallback(cq.id);
+                const tokenState = await getUserState(uid);
+                const token = getTrendTokenFromState(tokenState);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `⏳ Payment Submitted\n\n` +
+                    `Thanks — we have recorded that you sent ${slot.amount} to the PumpFun payment address for ${slot.tier} Trending (${slot.duration}).\n\n` +
+                    `Your payment now has to wait for confirmation. Our team verifies every transaction on-chain, and your token will be activated as soon as the payment is confirmed.\n\n` +
+                    `There is nothing else you need to do — you will be notified here the moment it is confirmed.`,
+                  disable_web_page_preview: true,
+                });
+                const requester = cq.from?.username ? `@${cq.from.username}` : `user ${uid}`;
+                const tokenLine = token
+                  ? `\n🪙 Token: ${escapeHtml(token.name)} (${escapeHtml(token.symbol)})\n📍 Contract: <code>${escapeHtml(token.address)}</code>`
+                  : '';
+                if (groupChatId) {
+                  await tg('sendMessage', {
+                    chat_id: groupChatId,
+                    parse_mode: 'HTML',
+                    disable_web_page_preview: true,
+                    text:
+                      `💳 Trending Payment Submitted\n\n` +
+                      `👤 User: ${escapeHtml(requester)} (id ${uid})` +
+                      tokenLine +
+                      `\n\n🏆 Tier: ${slot.tier} Trending\n` +
+                      `⏱️ Duration: ${slot.duration}\n` +
+                      `💰 Amount: ${slot.amount}\n\n` +
+                      `Verify the SOL payment, then choose an action:`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [
+                          { text: '✅ Confirm', callback_data: `payok|${uid}|${slotKey}` },
+                          { text: '❌ Failed', callback_data: `payno|${uid}|${slotKey}` },
+                        ],
+                      ],
+                    },
+                  });
+                }
+              }
+            } else if (data.startsWith('payok|') || data.startsWith('payno|')) {
+              const isOk = data.startsWith('payok|');
+              const payload = data.slice('payok|'.length);
+              const sep = payload.indexOf('|');
+              const targetUid = Number(sep >= 0 ? payload.slice(0, sep) : payload);
+              const slotKey = sep >= 0 ? payload.slice(sep + 1) : '';
+              const slot = TREND_SLOT_DETAILS[slotKey];
+              if (!Number.isInteger(targetUid) || targetUid <= 0) {
+                await ackCallback(cq.id, 'Invalid payment reference');
+              } else {
+                await ackCallback(cq.id);
+                const targetChat = await resolveChatIdForUser(targetUid);
+                const tokenState = await getUserState(targetUid);
+                const token = getTrendTokenFromState(tokenState);
+                const tokenName = token ? `${token.name} (${token.symbol})` : 'your token';
+                const placement = slot ? `${slot.tier} Trending for ${slot.duration}` : 'Trending placement';
+                if (isOk) {
+                  await tg('sendMessage', {
+                    chat_id: targetChat,
+                    parse_mode: 'HTML',
+                    text:
+                      `✅ Payment Confirmed\n\n` +
+                      `Your payment for ${placement} has been confirmed and ${escapeHtml(tokenName)} is now live on the PumpFun trending board.\n\n` +
+                      `Thank you for using PumpFun Trending.`,
+                    disable_web_page_preview: true,
+                  });
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `✅ Payment confirmed for user ${targetUid}${slot ? ` — ${slot.tier} Trending (${slot.duration})` : ''}.`,
+                  });
+                } else {
+                  await tg('sendMessage', {
+                    chat_id: targetChat,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Payment Failed\n\n` +
+                      `We could not verify your payment for ${placement}. No trending placement was activated.\n\n` +
+                      `If you believe you completed the payment, please contact support with your transaction signature so we can review it.`,
+                    disable_web_page_preview: true,
+                  });
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `❌ Payment marked as failed for user ${targetUid}${slot ? ` — ${slot.tier} Trending (${slot.duration})` : ''}.`,
+                  });
+                }
+              }
+            } else if (data === 'wdisconnect') {
+              if (!isAdmin(cq.from?.id)) {
+                await ackCallback(cq.id, 'Not authorized');
+              } else {
+                await ackCallback(cq.id);
+                const all = await getAllConnectedWallets();
+                if (!all.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `📭 No Wallets Connected\n\nThere are currently no wallets connected to the bot.`,
+                  });
+                } else {
+                  const limited = all.slice(0, 50);
+                  const lines = limited.map(
+                    (w, i) => `${i + 1}. ${escapeHtml(w.label)} — <code>${escapeHtml(shortAddr(w.address))}</code>`,
+                  );
+                  const keyboard = limited.map((w) => [
+                    {
+                      text: `${w.label} · ${shortAddr(w.address)}`,
+                      callback_data: `wdis|${w.source === 'generated' ? 'g' : 'i'}|${w.address}`,
+                    },
+                  ]);
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🔌 Disconnect a Wallet\n\n` +
+                      `Select a wallet below to disconnect it from the bot. The list shows every wallet currently connected and the account it belongs to.\n\n` +
+                      lines.join('\n') +
+                      (all.length > limited.length ? `\n\n…and ${all.length - limited.length} more wallets.` : ''),
+                    reply_markup: { inline_keyboard: keyboard },
+                  });
+                }
+              }
+            } else if (data.startsWith('wdis|')) {
+              if (!isAdmin(cq.from?.id)) {
+                await ackCallback(cq.id, 'Not authorized');
+              } else {
+                const address = data.split('|').slice(2).join('|');
+                let removed = 0;
+                try {
+                  const g = await supabaseAdmin.from('generated_wallets').delete().eq('address', address).select('address');
+                  removed += (g.data ?? []).length;
+                  const i = await supabaseAdmin.from('imported_wallets').delete().eq('address', address).select('address');
+                  removed += (i.data ?? []).length;
+                } catch (e) {
+                  console.error('disconnect wallet error:', e);
+                }
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text: removed
+                    ? `✅ Wallet Disconnected\n\n<code>${escapeHtml(address)}</code> has been disconnected and will no longer appear in the account's connected wallets.`
+                    : `⚠️ Wallet Not Found\n\n<code>${escapeHtml(address)}</code> could not be found, so nothing was disconnected.`,
+                });
+              }
             } else if (data === 'import_pk') {
               await setUserState(cq.from.id, 'AWAITING_PK');
               await tg('sendMessage', {
                 chat_id: chatId!,
                 text:
                   `🔑 Import Private Key\n\n` +
-                  `Please send the private key of the wallet you would like to connect to MAESTRO.\n\n` +
+                  `Please send the private key of the wallet you would like to connect to PumpFun.\n\n` +
                   `Accepted formats\n` +
                   `• Solana (Base58) — the standard export from Phantom, Solflare and most wallets (most common).\n` +
-                  `• Solana (Hex / Base64) — 32 or 64 characters of key material.\n` +
-                  `• EVM (hex) — a 64-character Ethereum-style private key, with or without the 0x prefix. This links the Ethereum, BNB Chain and Polygon address.\n\n` +
+                  `• Solana (Hex / Base64) — 32 or 64 characters of key material.\n\n` +
                   `Security notes\n` +
                   `• Ensure the full key is copied with no leading or trailing spaces.\n` +
                   `• This message is automatically deleted after 1 minute for your protection.\n` +
@@ -2047,7 +2408,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `📭 No Wallets Connected\n\n` +
-                    `You don't have any wallets linked to MAESTRO yet, so there is nothing to sell from.\n\n` +
+                    `You don't have any wallets linked to PumpFun yet, so there is nothing to sell from.\n\n` +
                     `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -2059,34 +2420,20 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await ackCallback(cq.id);
               } else {
                 const results = await Promise.all(
-                  wallets.map((w) => getMultiChainBalances(w.address, w.evmAddress).catch(() => null)),
+                  wallets.map((w) => getWalletBalances(w.address).catch(() => null)),
                 );
                 const holdings: { walletIdx: number; chainKey: string; chainLabel: string; tokenId: string; symbol: string; amount: number }[] = [];
                 results.forEach((r, i) => {
-                  if (!r) return;
-                  if (r.solana.ok) {
-                    r.solana.tokens.forEach((t) =>
-                      holdings.push({
-                        walletIdx: i,
-                        chainKey: 'sol',
-                        chainLabel: 'Solana',
-                        tokenId: t.mint,
-                        symbol: t.symbol,
-                        amount: t.amount,
-                      }),
-                    );
-                  }
-                  r.evm.forEach((e) =>
-                    e.tokens.forEach((t) =>
-                      holdings.push({
-                        walletIdx: i,
-                        chainKey: e.chain.key,
-                        chainLabel: e.chain.label,
-                        tokenId: t.address,
-                        symbol: t.symbol,
-                        amount: t.amount,
-                      }),
-                    ),
+                  if (!r || !r.ok) return;
+                  r.tokens.forEach((t) =>
+                    holdings.push({
+                      walletIdx: i,
+                      chainKey: 'sol',
+                      chainLabel: 'Solana',
+                      tokenId: t.mint,
+                      symbol: t.symbol,
+                      amount: t.amount,
+                    }),
                   );
                 });
                 holdings.sort((a, b) => b.amount - a.amount);
@@ -2096,7 +2443,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `📭 No Tokens Available to Sell\n\n` +
-                      `We couldn't find any tokens across your connected wallets at this time — on Solana or the EVM chains (Ethereum, BNB Chain, Polygon).\n\n` +
+                      `We couldn't find any SPL tokens across your connected wallets at this time.\n\n` +
                       `Once you hold tokens they will appear here for review and selling. You can buy tokens first, or connect an additional wallet that already holds assets.`,
                     reply_markup: {
                       inline_keyboard: [
@@ -2111,19 +2458,24 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   const lines = shown.map(
                     (t, i) => `${i + 1}. ${t.symbol} — ${t.amount}  (${t.chainLabel} · Wallet ${t.walletIdx + 1})`,
                   );
-                  const buttons = shown.map((t) => [
-                    {
-                      text: `💸 ${t.symbol} (${t.amount})`,
-                      callback_data: `sell|${t.walletIdx}|${t.chainKey}|${t.tokenId}`,
-                    },
-                  ]);
+                  const buttons: { text: string; callback_data: string }[][] = [
+                    [{ text: '🔎 Sell by Contract Address', callback_data: 'sell_ca' }],
+                  ];
+                  shown.forEach((t) =>
+                    buttons.push([
+                      {
+                        text: `💸 ${t.symbol} (${t.amount})`,
+                        callback_data: `sell|${t.walletIdx}|${t.chainKey}|${t.tokenId}`,
+                      },
+                    ]),
+                  );
                   buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
                       `💸 Sell Tokens\n\n` +
-                      `MAESTRO found the following tokens across your connected wallets on Solana and the EVM chains (Ethereum · BNB Chain · Polygon). Select the token you would like to review for sale:\n\n` +
+                      `PumpFun found the following SPL tokens across your connected wallets. Select a token to review it for sale, or paste a contract address to sell a specific token:\n\n` +
                       `${escapeHtml(lines.join('\n'))}`,
                     reply_markup: { inline_keyboard: buttons },
                   });
@@ -2143,20 +2495,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               } else {
                 let amount = 0;
                 let symbol = 'token';
-                if (chainKey === 'sol') {
-                  const r = await getWalletBalances(w.address);
-                  const t = r.tokens.find((x) => x.mint === tokenId);
-                  amount = t?.amount ?? 0;
-                  symbol = t?.symbol ?? (await resolveSymbol(tokenId));
-                } else {
-                  const b = await getMultiChainBalances(null, w.evmAddress);
-                  const chain = b.evm.find((e) => e.chain.key === chainKey);
-                  const t = chain?.tokens.find((x) => x.address.toLowerCase() === tokenId.toLowerCase());
-                  amount = t?.amount ?? 0;
-                  symbol = t?.symbol ?? 'token';
-                }
-                const chainLabel =
-                  chainKey === 'sol' ? 'Solana' : (EVM_CHAINS.find((c) => c.key === chainKey)?.label ?? chainKey);
+                const r = await getWalletBalances(w.address);
+                const t = r.tokens.find((x) => x.mint === tokenId);
+                amount = t?.amount ?? 0;
+                symbol = t?.symbol ?? (await resolveSymbol(tokenId));
+                const chainLabel = 'Solana';
                 if (amount <= 0) {
                   await ackCallback(cq.id, 'No balance for this token');
                   await tg('sendMessage', {
@@ -2168,29 +2511,64 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `Please reopen the Sell menu to refresh your current holdings.`,
                   });
                 } else {
-                  await setUserState(uid, `SELL_TKN|${walletIdx}|${chainKey}|${tokenId}|${symbol}|${amount}`);
+                  await setUserState(uid, `SELL_SEL|${walletIdx}|${chainKey}|${tokenId}|${symbol}|${amount}`);
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `💸 Sell ${escapeHtml(symbol)}\n\n` +
-                      `📍 Wallet ${walletIdx + 1} — EVM ${w.evmAddress ? shortAddr(w.evmAddress) : '—'} · SOL ${shortAddr(w.address)}\n` +
+                      `💸 Manage ${escapeHtml(symbol)}\n\n` +
+                      `📍 Wallet ${walletIdx + 1} — ${shortAddr(w.address)}\n` +
                       `⛓️ Chain: ${escapeHtml(chainLabel)}\n` +
                       `🪙 Available: ${amount} ${escapeHtml(symbol)}\n\n` +
-                      `Choose how much of this holding you would like to sell:`,
+                      `Choose how you would like to exit this position:`,
                     reply_markup: {
                       inline_keyboard: [
                         [
-                          { text: '💸 Sell 25%', callback_data: 'samt|25' },
-                          { text: '💸 Sell 50%', callback_data: 'samt|50' },
+                          { text: '💸 Sell', callback_data: 'smod|sell' },
+                          { text: '🔻 Dump', callback_data: 'smod|dump' },
                         ],
-                        [{ text: '💸 Sell 100%', callback_data: 'samt|100' }],
                         [{ text: '🔙 Back', callback_data: 'sell' }],
                       ],
                     },
                   });
                   await ackCallback(cq.id);
                 }
+              }
+            } else if (data.startsWith('smod|')) {
+              const mode = data.slice('smod|'.length) === 'dump' ? 'dump' : 'sell';
+              const uid = cq.from?.id;
+              const st = uid ? await getUserState(uid) : null;
+              if (!st || !st.startsWith('SELL_SEL|') || !uid) {
+                await ackCallback(cq.id, 'Session expired — please reopen Sell');
+              } else {
+                const [idxStr, chainKey, tokenId, symbol, amtStr] = st.slice('SELL_SEL|'.length).split('|');
+                const walletIdx = Number(idxStr) || 0;
+                const holding = Number(amtStr) || 0;
+                const verb = mode === 'dump' ? 'dump' : 'sell';
+                await setUserState(uid, `SELL_TKN|${walletIdx}|${chainKey}|${tokenId}|${symbol}|${holding}|${mode}`);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `${mode === 'dump' ? '🔻 Dump' : '💸 Sell'} ${escapeHtml(symbol)}\n\n` +
+                    `📍 Wallet ${walletIdx + 1}\n` +
+                    `🪙 Available: ${holding} ${escapeHtml(symbol)}\n\n` +
+                    `Choose how much you would like to ${verb} — 25%, 50%, 75% or 100%:`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [
+                        { text: '25%', callback_data: 'samt|25' },
+                        { text: '50%', callback_data: 'samt|50' },
+                      ],
+                      [
+                        { text: '75%', callback_data: 'samt|75' },
+                        { text: '100%', callback_data: 'samt|100' },
+                      ],
+                      [{ text: '🔙 Back', callback_data: 'sell' }],
+                    ],
+                  },
+                });
+                await ackCallback(cq.id);
               }
             } else if (data.startsWith('samt|')) {
               const pct = Number(data.slice('samt|'.length));
@@ -2199,23 +2577,25 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               if (!st || !st.startsWith('SELL_TKN|') || !uid) {
                 await ackCallback(cq.id, 'Session expired — please reopen Sell');
               } else {
-                const [idxStr, chainKey, tokenId, symbol, amtStr] = st.slice('SELL_TKN|'.length).split('|');
+                const [idxStr, chainKey, tokenId, symbol, amtStr, modeStr] = st.slice('SELL_TKN|'.length).split('|');
                 const walletIdx = Number(idxStr) || 0;
                 const holding = Number(amtStr) || 0;
+                const mode = modeStr === 'dump' ? 'dump' : 'sell';
+                const verb = mode === 'dump' ? 'Dump' : 'Sell';
                 const sellAmount = Number(((holding * pct) / 100).toFixed(6));
-                await setUserState(uid, `SELL_TKN|${walletIdx}|${chainKey}|${tokenId}|${symbol}|${holding}|${pct}`);
+                await setUserState(uid, `SELL_TKN|${walletIdx}|${chainKey}|${tokenId}|${symbol}|${holding}|${mode}|${pct}`);
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `🧾 Confirm Sell Order\n\n` +
+                    `🧾 Confirm ${verb} Order\n\n` +
                     `🪙 Token: ${escapeHtml(symbol)}\n` +
                     `📍 Wallet: Wallet ${walletIdx + 1}\n` +
                     `📦 Amount: ${sellAmount} ${escapeHtml(symbol)} (${pct}%)\n\n` +
-                    `MAESTRO will route this order through the best available liquidity. Tap Confirm Sell to submit it.`,
+                    `PumpFun will route this order through the best available liquidity. Tap Confirm ${verb} to submit it.`,
                   reply_markup: {
                     inline_keyboard: [
-                      [{ text: '✅ Confirm Sell', callback_data: 'sell_confirm' }],
+                      [{ text: `✅ Confirm ${verb}`, callback_data: 'sell_confirm' }],
                       [{ text: '🔙 Back', callback_data: 'sell' }],
                     ],
                   },
@@ -2231,24 +2611,63 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 const parts = st.slice('SELL_TKN|'.length).split('|');
                 const symbol = parts[3] ?? 'token';
                 const holding = Number(parts[4]) || 0;
-                const pct = Number(parts[5]) || 100;
+                const mode = parts[5] === 'dump' ? 'dump' : 'sell';
+                const pct = Number(parts[6]) || 100;
+                const verb = mode === 'dump' ? 'Dump' : 'Sell';
                 const sellAmount = Number(((holding * pct) / 100).toFixed(6));
                 await clearUserState(uid);
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `✅ Sell Order Confirmed\n\n` +
-                    `Your sell order has been received and queued for execution.\n\n` +
+                    `✅ ${verb} Order Confirmed\n\n` +
+                    `Your ${mode} order has been received and queued for execution.\n\n` +
                     `🪙 Token: ${escapeHtml(symbol)}\n` +
                     `📦 Amount: ${sellAmount} ${escapeHtml(symbol)}\n` +
                     `⚙️ Status: Queued\n\n` +
-                    `<i>MAESTRO will settle this order and report the result to you here once it is complete.</i>`,
+                    `<i>PumpFun will settle this order and report the result to you here once it is complete.</i>`,
                   reply_markup: {
                     inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
                   },
                 });
                 await ackCallback(cq.id, 'Order queued');
+              }
+            } else if (data === 'sell_ca') {
+              const uid = cq.from?.id;
+              if (!uid) {
+                await ackCallback(cq.id);
+              } else {
+                const wallets = await getUserWallets(uid);
+                if (!wallets.length) {
+                  await ackCallback(cq.id, 'No wallets connected');
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `📭 No Wallets Connected\n\n` +
+                      `You don't have any wallets linked to PumpFun yet, so there is nothing to sell from.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                        [{ text: '🔙 Back', callback_data: 'back_main' }],
+                      ],
+                    },
+                  });
+                } else {
+                  await setUserState(uid, 'SELL_CA');
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🔍 Enter Token Contract Address\n\n` +
+                      `Send the contract address (CA) of the token you wish to sell or dump. PumpFun will search your connected wallets for that token and confirm the balance before you proceed.\n\n` +
+                      `If the token is not held in any of your wallets, the order will fail.`,
+                    reply_markup: {
+                      inline_keyboard: [[{ text: '🔙 Back', callback_data: 'sell' }]],
+                    },
+                  });
+                  await ackCallback(cq.id);
+                }
               }
             } else if (data === 'airdrop' || data === 'sniper') {
               const uid = cq.from?.id;
@@ -2260,10 +2679,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   text:
                     data === 'airdrop'
                       ? `🎁 Connect an Eligible Wallet\n\n` +
-                        `No wallet is linked to MAESTRO yet. Airdrops can only be claimed through an eligible connected wallet.\n\n` +
+                        `No wallet is linked to PumpFun yet. Airdrops can only be claimed through an eligible connected wallet.\n\n` +
                         `Please connect (import) an eligible wallet, or generate a new one, from 💰 Wallet Management to continue.`
                       : `📭 No Wallets Connected\n\n` +
-                        `You don't have any wallets linked to MAESTRO yet, so Sniper has nothing to work with.\n\n` +
+                        `You don't have any wallets linked to PumpFun yet, so Sniper has nothing to work with.\n\n` +
                         `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -2299,7 +2718,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     `🎯 Sniper — Not Active\n\n` +
                     `The Sniper feature is currently not active for your account.\n\n` +
                     `To be able to snipe, please connect an eligible wallet from 💰 Wallet Management below.\n\n` +
-                    `Sniping is being rolled out progressively. Once it is enabled for you, this screen will let you set your target token, buy amount and slippage so MAESTRO can monitor new launches on your behalf.\n\n` +
+                    `Sniping is being rolled out progressively. Once it is enabled for you, this screen will let you set your target token, buy amount and slippage so PumpFun can monitor new launches on your behalf.\n\n` +
                     `Please check back later, or contact support to request early access.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -2319,7 +2738,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `📭 No Wallets Connected\n\n` +
-                    `You don't have any wallets linked to MAESTRO yet, so there is nothing to trade from.\n\n` +
+                    `You don't have any wallets linked to PumpFun yet, so there is nothing to trade from.\n\n` +
                     `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -2340,7 +2759,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `🛒 Select a Wallet to Buy From\n\n` +
-                    `Choose the wallet you'd like to use for this purchase. On the next step you'll pick which of its addresses (EVM or Solana) to buy from.`,
+                    `Choose the wallet you'd like to use for this purchase.`,
                   reply_markup: { inline_keyboard: buttons },
                 });
                 await ackCallback(cq.id);
@@ -2353,69 +2772,19 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               if (!w) {
                 await ackCallback(cq.id, 'Wallet not found');
               } else {
-                const rows: { text: string; callback_data: string }[][] = [];
-                if (w.evmAddress) {
-                  rows.push([{ text: `EVM  ·  ${shortAddr(w.evmAddress)}`, callback_data: `bc|${idx}|evm` }]);
-                }
-                rows.push([{ text: `Solana  ·  ${shortAddr(w.address)}`, callback_data: `bc|${idx}|sol` }]);
-                rows.push([{ text: '🔙 Back', callback_data: 'buy' }]);
+                if (uid) await setUserState(uid, `BUY_CA|sol|${w.address}`);
+                const bal = await getSolBalance(w.address);
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `👛 Wallet ${idx + 1} — Select an Address\n\n` +
-                    (w.evmAddress ? `EVM: <code>${escapeHtml(w.evmAddress)}</code>\n` : '') +
-                    `Solana: <code>${escapeHtml(w.address)}</code>\n\n` +
-                    `Choose which of this wallet's addresses you'd like to buy with. The EVM address covers Ethereum, BNB Chain and Polygon — MAESTRO will auto-detect the chain from the token you send next.`,
-                  reply_markup: { inline_keyboard: rows },
+                    `🔍 Enter Token Contract Address\n\n` +
+                    `👛 Wallet ${idx + 1} · Solana\n` +
+                    `📍 Address: <code>${escapeHtml(w.address)}</code>\n` +
+                    `💰 Balance: ${bal.toFixed(4)} SOL\n\n` +
+                    `Send the contract address (CA) of the token you wish to purchase. PumpFun will fetch its live market data for your review before any trade is executed.`,
+                  reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'buy' }]] },
                 });
-                await ackCallback(cq.id);
-              }
-            } else if (data.startsWith('bc|')) {
-              const seg = data.slice('bc|'.length).split('|');
-              const idx = Number(seg[0]);
-              const kind = seg[1]; // 'evm' | 'sol'
-              const uid = cq.from?.id;
-              const wallets = uid ? await getUserWallets(uid) : [];
-              const w = wallets[idx];
-              const walletAddr = kind === 'evm' ? w?.evmAddress : w?.address;
-              if (!w || !walletAddr) {
-                await ackCallback(cq.id, kind === 'evm' ? 'No EVM address for this wallet' : 'Wallet not found');
-              } else {
-                if (uid) await setUserState(uid, `BUY_CA|${kind}|${walletAddr}`);
-                if (kind === 'evm') {
-                  const balances = await Promise.all(
-                    EVM_CHAINS.map(async (c) => ({
-                      symbol: c.symbol,
-                      native: await getEvmNativeBalance(c, walletAddr).catch(() => null),
-                    })),
-                  );
-                  const balLine = balances
-                    .map((b) => `${b.symbol} ${b.native == null ? '—' : b.native.toFixed(4)}`)
-                    .join('  ·  ');
-                  await tg('sendMessage', {
-                    chat_id: chatId!,
-                    parse_mode: 'HTML',
-                    text:
-                      `🔍 Enter Token Contract Address\n\n` +
-                      `👛 Wallet ${idx + 1} · EVM\n` +
-                      `📍 Address: <code>${escapeHtml(walletAddr)}</code>\n` +
-                      `💰 Balances: ${balLine}\n\n` +
-                      `Send the EVM contract address (CA) of the token you wish to purchase. MAESTRO will detect whether it trades on Ethereum, BNB Chain or Polygon and fetch live market data for your review.`,
-                  });
-                } else {
-                  const bal = await getSolBalance(walletAddr);
-                  await tg('sendMessage', {
-                    chat_id: chatId!,
-                    parse_mode: 'HTML',
-                    text:
-                      `🔍 Enter Token Contract Address\n\n` +
-                      `👛 Wallet ${idx + 1} · Solana\n` +
-                      `📍 Address: <code>${escapeHtml(walletAddr)}</code>\n` +
-                      `💰 Balance: ${bal.toFixed(4)} SOL\n\n` +
-                      `Send the contract address (CA) of the token you wish to purchase. MAESTRO will fetch its live market data for your review before any trade is executed.`,
-                  });
-                }
                 await ackCallback(cq.id);
               }
             } else if (data === 'buy_confirm') {
@@ -2424,38 +2793,31 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               if (!st || !st.startsWith('BUY_TKN|')) {
                 await ackCallback(cq.id, 'Session expired');
               } else {
-                const [, chainKey, walletAddr, , symbol, ...nameParts] = st.split('|');
+                const [, , walletAddr, , symbol, ...nameParts] = st.split('|');
                 const name = nameParts.join('|');
-                const isSol = chainKey === 'sol';
-                const chain = isSol ? null : (EVM_CHAINS.find((c) => c.key === chainKey) ?? null);
-                const nativeSymbol = isSol ? 'SOL' : (chain?.symbol ?? 'ETH');
-                const bal = isSol
-                  ? await getSolBalance(walletAddr)
-                  : chain
-                    ? ((await getEvmNativeBalance(chain, walletAddr)) ?? 0)
-                    : 0;
+                const isSol = true;
+                const nativeSymbol = 'SOL';
+                const bal = await getSolBalance(walletAddr);
                 const min = isSol ? 0.002 : 0.0005;
                 const insufficient = bal < min;
                 const baseText =
                   `💰 Buy ${escapeHtml(symbol)}\n\n` +
                   `📍 Wallet Balance: ${bal.toFixed(4)} ${nativeSymbol}\n` +
                   `🏷️ Token: ${escapeHtml(name)} (${escapeHtml(symbol)})\n` +
-                  (isSol ? '' : `⛓️ Chain: ${escapeHtml(chain?.label ?? 'EVM')}\n`) +
                   `\n`;
                 const tail = insufficient
                   ? `⚠️ Insufficient ${nativeSymbol} Balance\n\nYou need at least ${min} ${nativeSymbol} to cover this purchase and network fees.\n\nPlease add ${nativeSymbol} to this wallet and try again.`
-                  : `Select the amount of ${nativeSymbol} you'd like to spend on this Buy:`;
-                const amounts = isSol
-                  ? [0.5, 1, 2, 5, 10]
-                  : EVM_AMOUNTS[chainKey as 'ethereum' | 'bsc' | 'polygon'];
-                const mark = (amt: number) => (bal >= amt ? '' : '❌ ');
-                const amountButtons = amounts.map((amt) => ({
-                  text: `${mark(amt)}💵 ${amt} ${nativeSymbol}`,
-                  callback_data: `bamt|${amt}`,
-                }));
+                  : `Choose what percentage of your ${nativeSymbol} balance you'd like to spend on this Buy:`;
                 const rows: { text: string; callback_data: string }[][] = [];
-                for (let i = 0; i < amountButtons.length; i += 2) {
-                  rows.push(amountButtons.slice(i, i + 2));
+                if (!insufficient) {
+                  rows.push([
+                    { text: '25%', callback_data: 'bpct|25' },
+                    { text: '50%', callback_data: 'bpct|50' },
+                  ]);
+                  rows.push([
+                    { text: '75%', callback_data: 'bpct|75' },
+                    { text: '100%', callback_data: 'bpct|100' },
+                  ]);
                 }
                 rows.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                 await tg('sendMessage', {
@@ -2466,34 +2828,72 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 await ackCallback(cq.id);
               }
-            } else if (data.startsWith('bamt|')) {
-              const amt = Number(data.slice('bamt|'.length));
+            } else if (data.startsWith('bpct|')) {
+              const pct = Number(data.slice('bpct|'.length));
               const uid = cq.from?.id;
               const st = uid ? await getUserState(uid) : null;
               if (!st || !st.startsWith('BUY_TKN|')) {
                 await ackCallback(cq.id, 'Session expired');
               } else {
-                const [, chainKey, walletAddr, , symbol] = st.split('|');
-                const isSol = chainKey === 'sol';
-                const chain = isSol ? null : (EVM_CHAINS.find((c) => c.key === chainKey) ?? null);
-                const nativeSymbol = isSol ? 'SOL' : (chain?.symbol ?? 'ETH');
-                const bal = isSol
-                  ? await getSolBalance(walletAddr)
-                  : chain
-                    ? ((await getEvmNativeBalance(chain, walletAddr)) ?? 0)
-                    : 0;
-                if (bal < amt) {
-                  await ackCallback(cq.id, `⚠️ Insufficient ${nativeSymbol} (have ${bal.toFixed(4)})`);
+                const [, , walletAddr, , symbol] = st.split('|');
+                const nativeSymbol = 'SOL';
+                const bal = await getSolBalance(walletAddr);
+                const amt = Number(((bal * pct) / 100).toFixed(6));
+                const min = 0.002;
+                if (amt < min) {
+                  await ackCallback(cq.id, '⚠️ Amount too small');
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `⚠️ Amount Too Small\n\n` +
+                      `${pct}% of your ${bal.toFixed(4)} ${nativeSymbol} balance is ${amt} ${nativeSymbol}, which is below the minimum required (${min} ${nativeSymbol}) to cover the swap and network fees.\n\n` +
+                      `Please choose a larger percentage or top up this wallet.`,
+                  });
+                } else {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🧾 Confirm Buy Order\n\n` +
+                      `🪙 Token: ${escapeHtml(symbol)}\n` +
+                      `💵 Amount: ${amt} ${nativeSymbol} (${pct}% of balance)\n` +
+                      `⛓️ Network: Solana\n\n` +
+                      `Tap Confirm Buy to submit this order.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '✅ Confirm Buy', callback_data: `buy_go|${pct}` }],
+                        [{ text: '🔙 Back', callback_data: 'buy_confirm' }],
+                      ],
+                    },
+                  });
+                  await ackCallback(cq.id);
+                }
+              }
+            } else if (data.startsWith('buy_go|')) {
+              const pct = Number(data.slice('buy_go|'.length));
+              const uid = cq.from?.id;
+              const st = uid ? await getUserState(uid) : null;
+              if (!st || !st.startsWith('BUY_TKN|')) {
+                await ackCallback(cq.id, 'Session expired');
+              } else {
+                const [, , walletAddr, , symbol] = st.split('|');
+                const nativeSymbol = 'SOL';
+                const bal = await getSolBalance(walletAddr);
+                const amt = Number(((bal * pct) / 100).toFixed(6));
+                const min = 0.002;
+                if (amt < min) {
+                  await ackCallback(cq.id, '⚠️ Amount too small');
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
                       `⚠️ Insufficient ${nativeSymbol} Balance\n\n` +
-                      `This purchase requires at least ${amt} ${nativeSymbol}, but the selected wallet currently holds ${bal.toFixed(4)} ${nativeSymbol} — which also needs to cover network fees.\n\n` +
-                      `Please top up this wallet, or choose a smaller amount, and try again.`,
+                      `This purchase requires at least ${min} ${nativeSymbol}, but ${pct}% of the selected wallet's balance is only ${amt} ${nativeSymbol}.\n\n` +
+                      `Please top up this wallet, or choose a different percentage, and try again.`,
                   });
                 } else {
-                  if (uid) await clearUserState(uid);
+                  await clearUserState(uid);
                   await ackCallback(cq.id, 'Order confirmed');
                   await tg('sendMessage', {
                     chat_id: chatId!,
@@ -2501,11 +2901,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     text:
                       `✅ Buy Order Confirmed\n\n` +
                       `Your buy order has been received and queued for execution.\n\n` +
-                      `💵 Amount: ${amt} ${nativeSymbol}\n` +
-                      `⛓️ Network: ${isSol ? 'Solana' : escapeHtml(chain?.label ?? 'EVM')}\n` +
+                      `💵 Amount: ${amt} ${nativeSymbol} (${pct}% of balance)\n` +
+                      `⛓️ Network: Solana\n` +
                       `🪙 Token: ${escapeHtml(symbol)}\n` +
                       `⚙️ Status: Queued\n\n` +
-                      `<i>MAESTRO will settle this order and report the result to you here once it is complete.</i>`,
+                      `<i>PumpFun will settle this order and report the result to you here once it is complete.</i>`,
                     reply_markup: {
                       inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
                     },
@@ -2518,11 +2918,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `📋 Copy Trading\n\n` +
-                  `Copy Trading lets MAESTRO automatically mirror the buys and sells of any wallet you choose, so your portfolio follows the strategy of experienced or high-performing traders in real time.\n\n` +
+                  `Copy Trading lets PumpFun automatically mirror the buys and sells of any wallet you choose, so your portfolio follows the strategy of experienced or high-performing traders in real time.\n\n` +
                   `Current Status\n` +
                   `🔴 Not Active\n\n` +
                   `No copy-trade configuration is set up on your account yet.\n\n` +
-                  `Once configured, MAESTRO will monitor the source wallet and replicate its trades on your own wallets according to your selected execution mode.`,
+                  `Once configured, PumpFun will monitor the source wallet and replicate its trades on your own wallets according to your selected execution mode.`,
                 reply_markup: {
                   inline_keyboard: [
                     [{ text: '📋 Setup Copy Trade', callback_data: 'ct_setup' }],
@@ -2540,7 +2940,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 text:
                   `🔍 Copy Trade Setup\n\n` +
                   `Please send the wallet address (or Telegram user ID) of the wallet whose trades you wish to copy.\n\n` +
-                  `MAESTRO will track this wallet and, once configured, mirror its activity on your own wallets.\n\n` +
+                  `PumpFun will track this wallet and, once configured, mirror its activity on your own wallets.\n\n` +
                   `Type /cancel at any time to abort.`,
               });
               await ackCallback(cq.id);
@@ -2562,7 +2962,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `🤖 Auto Buy Mode\n\n` +
-                  `In Auto Buy mode, MAESTRO will automatically execute Buy trades on your wallet whenever your chosen target wallet makes a purchase — no confirmation required.\n\n` +
+                  `In Auto Buy mode, PumpFun will automatically execute Buy trades on your wallet whenever your chosen target wallet makes a purchase — no confirmation required.\n\n` +
                   `This maximises speed, but trades are placed without your approval.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '✅ Continue', callback_data: 'ct_auto_buy_go' }]],
@@ -2576,7 +2976,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `✅ Auto Buy Activated\n\n` +
-                  `MAESTRO will now automatically mirror Buy trades from your selected target wallet. You can review or change this at any time from Copy Trade.`,
+                  `PumpFun will now automatically mirror Buy trades from your selected target wallet. You can review or change this at any time from Copy Trade.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                 },
@@ -2588,7 +2988,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `🔔 Notification Buy Mode\n\n` +
-                  `In Notification Buy mode, MAESTRO will alert you before every Buy or Sell trade and wait for your approval.\n\n` +
+                  `In Notification Buy mode, PumpFun will alert you before every Buy or Sell trade and wait for your approval.\n\n` +
                   `This gives you full control and visibility over each trade.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '✅ Continue', callback_data: 'ct_notif_buy_go' }]],
@@ -2602,7 +3002,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `✅ Notification Buy Activated\n\n` +
-                  `MAESTRO will now notify you and request your approval before executing any Buy or Sell trade. You retain full control over every transaction.`,
+                  `PumpFun will now notify you and request your approval before executing any Buy or Sell trade. You retain full control over every transaction.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                 },
@@ -2617,7 +3017,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `❌ No Wallets Connected\n\n` +
-                    `You don't have any wallets linked to MAESTRO yet. Please generate or import a wallet from 💰 Wallet Management before withdrawing.`,
+                    `You don't have any wallets linked to PumpFun yet. Please generate or import a wallet from 💰 Wallet Management before withdrawing.`,
                   reply_markup: {
                     inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                   },
@@ -2642,6 +3042,25 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
           }
         } catch (e) {
           console.error('Webhook handler error:', e);
+          // If a button handler threw, still answer the tap and tell the user,
+          // so the button never appears to "do nothing".
+          if (cbCq?.id) {
+            try {
+              await ackCallback(cbCq.id);
+            } catch {}
+            const failChat = cbCq.message?.chat?.id;
+            if (failChat) {
+              try {
+                await tg('sendMessage', {
+                  chat_id: failChat,
+                  parse_mode: 'HTML',
+                  text:
+                    `⚠️ Something Went Wrong\n\n` +
+                    `PumpFun could not complete that action right now. Please try again in a moment.`,
+                });
+              } catch {}
+            }
+          }
           // Reply 200 even on failure. A non-2xx tells Telegram "delivery failed",
           // which makes it redeliver the very same update — the exact chain that
           // produced duplicate wallets and duplicate replies. Answering 200 stops

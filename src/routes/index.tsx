@@ -272,7 +272,7 @@ function Index() {
   const schemaItems = [
     {
       name: "generated_wallets",
-      desc: "Independent multi-chain wallets + Telegram mapping",
+      desc: "Independent Solana wallets + Telegram mapping",
       icon: <Layers className="h-4 w-4" />,
     },
     {

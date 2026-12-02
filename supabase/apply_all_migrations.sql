@@ -1,6 +1,6 @@
 -- ============================================================
--- MAESTRO - full schema bootstrap
--- Target project: pjgkojuzqlskveivdrgc
+-- PumpFun - full schema bootstrap
+-- Target project: crvdnngckqfkktddwxup
 -- Paste this ENTIRE script into:
 --   Supabase Dashboard -> SQL Editor -> New query -> Run
 -- Safe to run multiple times: every statement is idempotent.

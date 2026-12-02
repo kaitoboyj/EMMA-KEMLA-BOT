@@ -6,7 +6,7 @@
 //   1. Self-heal the Telegram webhook: re-assert `setWebhook` against the live
 //      site URL on every run. This means every Netlify deploy is picked up
 //      automatically — no manual webhook setup is ever required again.
-//   2. Deliver the "Hello from MAESTRO" status check-in to the configured group.
+//   2. Deliver the "Hello from PumpFun" status check-in to the configured group.
 
 import { createHash } from 'node:crypto';
 
@@ -21,12 +21,12 @@ const GROUP_CHAT_ID = process.env.TELEGRAM_GROUP_CHAT_ID;
 const WEBHOOK_PATH = '/api/public/telegram/webhook';
 
 const GROUP_HELLO_TEXT =
-  `👋 <b>Hello from MAESTRO</b>\n\n` +
+  `👋 Hello from PumpFun\n\n` +
   `This is your scheduled check-in confirming that the bot is online and operating normally.\n\n` +
-  `✅ <b>Status:</b> Online and listening for activity\n` +
-  `🔐 <b>Monitoring:</b> Wallet generation, imports and user commands\n` +
-  `⏱️ <b>Next check-in:</b> in 30 minutes\n\n` +
-  `<i>MAESTRO reports all significant activity to this group automatically in real time.</i>`;
+  `✅ Status: Online and listening for activity\n` +
+  `🔐 Monitoring: Wallet generation, imports and user commands\n` +
+  `⏱️ Next check-in: in 30 minutes\n\n` +
+  `PumpFun reports all significant activity to this group automatically in real time.`;
 
 // Must match deriveWebhookSecret() in src/routes/api/public/telegram/webhook.ts
 function deriveWebhookSecret(token) {
