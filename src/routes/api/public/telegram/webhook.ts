@@ -4321,7 +4321,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 const loadingId = loading?.result?.message_id as number | undefined;
                 try {
-                  const { computeUserPnl, renderPnlCard } = await import('@/lib/pnl-card');
+                  const { computeUserPnl, renderPnlCard, renderTradeCard } = await import('@/lib/pnl-card');
                   const summary = await computeUserPnl(uid);
                   if (summary.tradeCount === 0) {
                     const wallets = await getUserWallets(uid);
@@ -4363,6 +4363,26 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tgSendPhotoBuffer(chatId!, buffer, caption, {
                       inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
                     });
+                    // Then a shareable single-token trade card for each open
+                    // position (capped so a large portfolio does not spam).
+                    for (const holding of summary.holdings.slice(0, 5)) {
+                      try {
+                        const tradeBuffer = await renderTradeCard(holding, summary);
+                        const sign = holding.totalPnlSol >= 0 ? '+' : '-';
+                        const roi = holding.roiPct != null ? ` (${holding.roiPct >= 0 ? '+' : ''}${holding.roiPct.toFixed(1)}%)` : '';
+                        await tgSendPhotoBuffer(
+                          chatId!,
+                          tradeBuffer,
+                          `🪙 ${escapeHtml(holding.symbol)} Trade Card\n\n` +
+                            `${holding.totalPnlSol >= 0 ? '🟢' : '🔴'} P&L: ${sign}${Math.abs(holding.totalPnlSol).toFixed(4)} SOL${roi}` +
+                            (holding.multiple != null ? `  •  ${holding.multiple.toFixed(2)}x` : '') +
+                            (holding.entryMarketCapUsd != null ? `\n🎯 Called at: ${marketCapLabel(holding.entryMarketCapUsd)}` : '') +
+                            (holding.currentMarketCapUsd != null ? `\n📊 Now: ${marketCapLabel(holding.currentMarketCapUsd)}` : ''),
+                        );
+                      } catch (cardErr) {
+                        console.error('trade card error:', cardErr);
+                      }
+                    }
                   }
                 } catch (e) {
                   console.error('pnl card error:', e);
