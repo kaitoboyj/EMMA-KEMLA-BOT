@@ -267,7 +267,10 @@ function truncate(ctx: any, text: string, maxWidth: number): string {
 }
 
 // Renders a PNG PnL card and returns the raw bytes.
-export function renderPnlCard(summary: PnlSummary, opts: { label?: string } = {}): Buffer {
+export function renderPnlCard(
+  summary: PnlSummary,
+  opts: { label?: string; accountName?: string; wallet?: string } = {},
+): Buffer {
   ensureFonts();
 
   const allRows = summary.holdings;
@@ -324,6 +327,16 @@ export function renderPnlCard(summary: PnlSummary, opts: { label?: string } = {}
   ctx.fillStyle = C.faint;
   ctx.font = font(14, '400');
   ctx.fillText('PROFIT & LOSS REPORT', PAD, y);
+
+  // Account name and wallet (short form) for this report.
+  const identity = [opts.accountName, opts.wallet].filter(Boolean).join('   ');
+  if (identity) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.muted;
+    ctx.font = font(14, '400');
+    ctx.fillText(truncate(ctx, identity, W - PAD - 286), W - PAD, y);
+    ctx.textAlign = 'left';
+  }
 
   // Big total P&L
   y += 58;

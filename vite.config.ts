@@ -16,6 +16,22 @@ export default defineConfig({
   // Ignored inside a Lovable build, where LOVABLE_NITRO_PRESET wins.
   nitro: {
     preset: "netlify",
+    // @coral-xyz/anchor ships a broken "ESM" entry (dist/esm/index.js) that still
+    // contains top-level `exports.x = require(...)` statements, which are invalid
+    // in a real ES module and crash the bundled serverless function at load time
+    // ("ReferenceError: exports is not defined in ES module scope"). Point it at
+    // its clean CommonJS build so the Rollup CommonJS plugin transforms it
+    // correctly instead of emitting broken ESM.
+    alias: {
+      "@coral-xyz/anchor": fileURLToPath(
+        new URL("./node_modules/@coral-xyz/anchor/dist/cjs/index.js", import.meta.url),
+      ),
+    },
+    // Also let the CommonJS plugin transform any other mixed ESM/CJS modules
+    // (e.g. @pump-fun/*) instead of leaving `exports.`/`require` in ESM output.
+    commonJS: {
+      transformMixedEsModules: true,
+    },
     // @napi-rs/canvas ships a native .node binary, and the platform package
     // (@napi-rs/canvas-<platform>) is a sibling that the default matcher misses.
     // 1) traceDeps keeps both external + traced so the correct platform package

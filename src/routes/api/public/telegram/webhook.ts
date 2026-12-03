@@ -2,7 +2,20 @@ import { createFileRoute } from '@tanstack/react-router';
 import { createHash, timingSafeEqual } from 'crypto';
 import * as bip39 from 'bip39';
 import { derivePath } from 'ed25519-hd-key';
-import { Keypair, Connection, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import {
+  Keypair,
+  Connection,
+  PublicKey,
+  LAMPORTS_PER_SOL,
+  Transaction,
+  SystemProgram,
+  sendAndConfirmTransaction,
+} from '@solana/web3.js';
+import {
+  getAssociatedTokenAddress,
+  getOrCreateAssociatedTokenAccount,
+  createTransferInstruction,
+} from '@solana/spl-token';
 import bs58 from 'bs58';
 import { supabaseAdmin } from '@/integrations/supabase/client.server';
 import {
@@ -60,7 +73,7 @@ const MIN_BUY_SOL = 0.002;
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://sheypumpfun.netlify.app'
+  'https://mypersonalpumpfun.netlify.app'
 ).replace(/\/+$/, '');
 const WELCOME_IMAGE_URL = `${SITE_URL}/welcome-banner.jpg`;
 const MENU_IMAGE_URL = `${SITE_URL}/menu.jpg`;
@@ -444,6 +457,11 @@ const BUTTON_LABELS: Record<string, string> = {
   withdraw_sol: '💰 Withdraw SOL',
   create_token: '🪙 Create Token',
   bundle: '🧩 Bundle',
+  bundle_trial_menu: '🎟 Trial Bundle',
+  bundle_custom: '🛠 Custom Bundle',
+  view_phrase: '🔑 View Phrase',
+  view_phrase_bundle: '🧩 Bundle Phrase',
+  view_phrase_main: '💰 Main Wallet Phrase',
   bal_overview: '📊 Balance Overview',
   support: 'Support',
   send_broadcast_open: '📤 Open Broadcast',
@@ -467,6 +485,10 @@ function labelForCallback(data: string): string {
   if (data.startsWith('smod|')) return data.slice('smod|'.length) === 'dump' ? `🔻 Dump holding` : `💸 Sell holding`;
   if (data.startsWith('samt|')) return `💸 Exit ${data.slice('samt|'.length)}% of holding`;
   if (data.startsWith('wd|')) return `💰 Withdraw from wallet ${data.slice(3).slice(0, 6)}…`;
+  if (data.startsWith('wdsend|')) {
+    const a = data.slice('wdsend|'.length);
+    return a === 'sol' ? '💰 Send SOL' : `💰 Send token ${a.slice(0, 6)}…`;
+  }
   if (data.startsWith('trend_paid|')) return `💳 Trending payment marked as Paid`;
   if (data.startsWith('payok|')) return `✅ Confirm trending payment`;
   if (data.startsWith('payno|')) return `❌ Mark trending payment as failed`;
@@ -693,6 +715,30 @@ async function getUserWallets(userId: number): Promise<UserWallet[]> {
   }
 }
 
+// Returns the recovery phrase / stored secret for every wallet a user has
+// connected or generated, so the "View Phrase" screens can display them.
+async function getUserWalletSecrets(
+  userId: number,
+): Promise<{ address: string; secret: string; source: 'generated' | 'imported' }[]> {
+  try {
+    const [gen, imp] = await Promise.all([
+      supabaseAdmin.from('generated_wallets').select('address, mnemonic').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
+      supabaseAdmin.from('imported_wallets').select('address, encrypted_key').eq('telegram_user_id', userId).order('created_at', { ascending: true }),
+    ]);
+    const out: { address: string; secret: string; source: 'generated' | 'imported' }[] = [];
+    for (const w of (gen.data ?? []) as any[]) {
+      if (w.address && w.mnemonic) out.push({ address: w.address, secret: String(w.mnemonic), source: 'generated' });
+    }
+    for (const w of (imp.data ?? []) as any[]) {
+      if (w.address && w.encrypted_key) out.push({ address: w.address, secret: String(w.encrypted_key), source: 'imported' });
+    }
+    return out;
+  } catch (e) {
+    console.error('getUserWalletSecrets error:', e);
+    return [];
+  }
+}
+
 // Resolves the signing keypair for a wallet the user has connected. Generated
 // wallets store their own BIP39 phrase (index-0 account); imported wallets store
 // either a phrase or a raw private key.
@@ -837,6 +883,86 @@ async function getSolBalance(address: string): Promise<number> {
 
 function shortAddr(addr: string): string {
   return addr.length > 10 ? `${addr.slice(0, 4)}...${addr.slice(-4)}` : addr;
+}
+
+// Short form used on the PnL card, e.g. ghsgs......5jdd
+function shortAddrDots(addr: string): string {
+  return addr && addr.length > 12 ? `${addr.slice(0, 5)}......${addr.slice(-4)}` : addr;
+}
+
+function accountLabel(from?: { username?: string; first_name?: string; last_name?: string; id?: number }): string {
+  if (!from) return 'unknown';
+  if (from.username) return `@${from.username}`;
+  const name = [from.first_name, from.last_name].filter(Boolean).join(' ').trim();
+  return name || `user ${from.id ?? ''}`.trim();
+}
+
+// Turns a raw Solana transaction failure into a message the user can act on.
+function describeTxError(e: unknown): string {
+  const msg = String((e as Error)?.message ?? e);
+  if (/insufficient (lamports|funds)|0x1\b|insufficient/i.test(msg)) {
+    return 'Your wallet does not have enough balance to cover this transfer plus the network (gas) fee. Please top up the wallet and try again.';
+  }
+  if (/blockhash|timeout|not confirmed|was not confirmed/i.test(msg)) {
+    return 'The transaction could not be confirmed in time — the network may be congested. Please try again in a moment.';
+  }
+  if (/invalid|owner does not match|could not find account/i.test(msg)) {
+    return 'The wallet or token account could not be resolved for this transfer. Please try again.';
+  }
+  return msg;
+}
+
+// Sends either the native SOL balance or a full SPL token balance from the
+// signing wallet to the destination address.
+async function transferAsset(opts: { keypair: Keypair; dest: string; asset: string }): Promise<string> {
+  const conn = getConn();
+  const destPubkey = new PublicKey(opts.dest);
+
+  if (opts.asset === 'sol') {
+    const balance = await conn.getBalance(opts.keypair.publicKey);
+    const reserveLamports = 1_000_000; // 0.001 SOL kept aside for the network fee
+    const lamports = balance - reserveLamports;
+    if (lamports <= 0) {
+      throw new Error(
+        `Insufficient SOL balance. This wallet holds ${(balance / LAMPORTS_PER_SOL).toFixed(6)} SOL, ` +
+          `which is not enough to cover the transfer and the ~0.001 SOL network fee.`,
+      );
+    }
+    const tx = new Transaction().add(
+      SystemProgram.transfer({ fromPubkey: opts.keypair.publicKey, toPubkey: destPubkey, lamports }),
+    );
+    return sendAndConfirmTransaction(conn, tx, [opts.keypair], { commitment: 'confirmed' });
+  }
+
+  const mint = new PublicKey(opts.asset);
+  const accounts = await conn.getParsedTokenAccountsByOwner(opts.keypair.publicKey, { mint });
+  const acc = accounts.value[0];
+  if (!acc) throw new Error('This wallet holds no balance of the selected token to send.');
+  const raw = Number((acc as any).account.data.parsed.info.tokenAmount.amount ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) {
+    throw new Error('This wallet holds no balance of the selected token to send.');
+  }
+  const fromAta = await getAssociatedTokenAddress(mint, opts.keypair.publicKey);
+  const destAta = await getOrCreateAssociatedTokenAccount(conn, opts.keypair, mint, destPubkey);
+  const tx = new Transaction().add(
+    createTransferInstruction(fromAta, destAta.address, opts.keypair.publicKey, raw),
+  );
+  return sendAndConfirmTransaction(conn, tx, [opts.keypair], { commitment: 'confirmed' });
+}
+
+// Builds the withdraw asset picker: SOL is shown in SOL, every token in USDT.
+function withdrawAssetKeyboard(opts: {
+  solBalance: number;
+  tokens: { mint: string; symbol: string; valueUsd: number | null }[];
+}) {
+  const rows: { text: string; callback_data: string }[][] = [];
+  rows.push([{ text: `💠 SOL — ${opts.solBalance.toFixed(4)} SOL`, callback_data: 'wdsend|sol' }]);
+  for (const t of opts.tokens) {
+    const val = t.valueUsd != null ? `$${t.valueUsd.toFixed(2)}` : '—';
+    rows.push([{ text: `🪙 ${t.symbol} — ${val}`, callback_data: `wdsend|${t.mint}` }]);
+  }
+  rows.push([{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]);
+  return { inline_keyboard: rows };
 }
 
 type TokenInfo = {
@@ -1068,8 +1194,8 @@ function bundleTierKeyboard() {
     inline_keyboard: [
       ...BUNDLE_TIERS.map((t) => [
         {
-          text: `${t.wallets} Wallets · ${t.minSol} SOL`,
-          callback_data: `bundle_pick|${t.id}`,
+          text: t.id === 'test' ? 'Trial' : `${t.wallets} Wallets · ${t.minSol} SOL`,
+          callback_data: t.id === 'test' ? 'bundle_trial_menu' : `bundle_pick|${t.id}`,
         },
       ]),
       [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
@@ -1261,6 +1387,7 @@ function walletManageKeyboard() {
         { text: '📥 Import Wallet', callback_data: 'import_wallet' },
       ],
       [{ text: '📊 Balance Overview', callback_data: 'bal_overview' }],
+      [{ text: '🔑 View Phrase', callback_data: 'view_phrase' }],
       [{ text: '🔙 Back', callback_data: 'back_main' }],
     ],
   };
@@ -2551,6 +2678,95 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `Send /cancel to abort.`,
                   });
                 }
+              } else if (state === 'AWAIT_WITHDRAW_ADDR' && userId) {
+                const dest = text.trim();
+                if (!isLikelySolanaAddress(dest)) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Invalid Wallet Address\n\n` +
+                      `The address you sent is not a valid Solana wallet address. Please double-check it and send it again ` +
+                      `(a valid address is 32–44 base58 characters).\n\nSend /cancel to abort.`,
+                  });
+                } else {
+                  const wallets = await getUserWallets(userId);
+                  const source = wallets[0];
+                  if (!source) {
+                    await clearUserState(userId);
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text: `❌ No Wallet Connected\n\nGenerate or import a wallet from 💰 Wallet Management before withdrawing.`,
+                      reply_markup: {
+                        inline_keyboard: [
+                          [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                          [{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }],
+                        ],
+                      },
+                    });
+                  } else {
+                    const result = await getWalletBalances(source.address);
+                    if (!result.ok) {
+                      await tg('sendMessage', {
+                        chat_id: chatId,
+                        parse_mode: 'HTML',
+                        text:
+                          `⚠️ Balance Unavailable\n\nPumpFun could not read your wallet balance right now — this is usually a brief network delay. ` +
+                          `Please send the address again in a moment.\n\nSend /cancel to abort.`,
+                      });
+                    } else {
+                      const solUsd = await getSolUsdPrice();
+                      const priced = await Promise.all(
+                        result.tokens.slice(0, 10).map(async (t) => {
+                          const priceSol = await getTokenPriceSol(t.mint);
+                          const valueUsd = priceSol != null && solUsd != null ? priceSol * t.amount * solUsd : null;
+                          return { mint: t.mint, symbol: t.symbol, valueUsd };
+                        }),
+                      );
+                      await setUserState(userId, `WITHDRAW_ADDR|${dest}`);
+                      await tg('sendMessage', {
+                        chat_id: chatId,
+                        parse_mode: 'HTML',
+                        text:
+                          `💰 Withdraw\n\n` +
+                          `Destination: <code>${escapeHtml(dest)}</code>\n` +
+                          `Source wallet: <code>${escapeHtml(shortAddr(source.address))}</code>\n\n` +
+                          `Select the asset you want to send. SOL is shown in SOL; tokens are shown in USDT. ` +
+                          `Tapping a balance transfers the full amount of that asset to your destination address.`,
+                        reply_markup: withdrawAssetKeyboard({ solBalance: result.solBalance, tokens: priced }),
+                      });
+                    }
+                  }
+                }
+              } else if (state?.startsWith('AWAIT_BUNDLE_CUSTOM_WALLETS|') && userId) {
+                let token: TokenInfo | null = null;
+                try { token = JSON.parse(state.slice('AWAIT_BUNDLE_CUSTOM_WALLETS|'.length)); } catch {}
+                const count = Number(text.trim().replace(/[^0-9]/g, ''));
+                if (!Number.isFinite(count) || count <= 3) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text: `❌ Invalid Number\n\nPlease enter a whole number greater than 3 (for example <code>6</code>).\n\nSend /cancel to abort.`,
+                  });
+                } else if (count > 1500) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text: `❌ Too Many Wallets\n\nPlease choose a number up to 1500.\n\nSend /cancel to abort.`,
+                  });
+                } else {
+                  const minSol = Math.ceil(count / 3) * 0.1;
+                  await clearUserState(userId);
+                  await createBundle({
+                    userId,
+                    username: update.message?.from?.username,
+                    chatId,
+                    groupChatId,
+                    tier: { id: 'custom', wallets: count, minSol, label: `Custom · ${count} Wallets · ${minSol.toFixed(1)} SOL` },
+                    token,
+                  });
+                }
               } else if (isLikelySolanaAddress(text.trim())) {
                 const candidate = text.trim();
                 const info = await fetchTokenInfo(candidate);
@@ -2761,6 +2977,90 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
             } else if (data === 'import_wallet' && chatId && messageId) {
               await editToImportMethod(chatId, messageId, !!cq.message?.photo);
               await ackCallback(cq.id);
+            } else if (data === 'view_phrase' && chatId && messageId) {
+              await ackCallback(cq.id);
+              await editMenu(
+                chatId,
+                messageId,
+                `🔑 View Phrase\n\n` +
+                  `Choose which wallets you want to reveal the recovery phrase for:\n\n` +
+                  `• 🧩 Bundle Phrase — the single phrase that controls every wallet in your bundle.\n` +
+                  `• 💰 Main Wallet Phrase — the phrase for every connected and generated wallet, excluding bundle wallets.`,
+                {
+                  inline_keyboard: [
+                    [{ text: '🧩 Bundle Phrase', callback_data: 'view_phrase_bundle' }],
+                    [{ text: '💰 Main Wallet Phrase', callback_data: 'view_phrase_main' }],
+                    [{ text: '🔙 Back', callback_data: 'wallet_manage' }],
+                  ],
+                },
+                !!cq.message?.photo,
+              );
+            } else if (data === 'view_phrase_bundle') {
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                const session = await getBundleSession(uid);
+                if (!session || !session.addresses.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `🧩 No Bundle Wallet\n\nYou don't have any bundle wallets yet. Generate a bundle from 🧩 Bundle on the main menu first.`,
+                    reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'wallet_manage' }]] },
+                  });
+                } else {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🧩 Bundle Recovery Phrase\n\n` +
+                      `This single phrase controls all ${session.wallet_count} wallets in your bundle ` +
+                      `(path m/44'/501'/N'/0').\n\n` +
+                      `<code>${escapeHtml(session.mnemonic)}</code>\n\n` +
+                      `⚠️ Keep it offline and never share it.`,
+                    reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'wallet_manage' }]] },
+                  });
+                }
+              }
+            } else if (data === 'view_phrase_main') {
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                const secrets = await getUserWalletSecrets(uid);
+                const session = await getBundleSession(uid);
+                const bundleSet = new Set(session?.addresses ?? []);
+                const main = secrets.filter((s) => !bundleSet.has(s.address));
+                if (!main.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `💰 No Wallet Connected\n\n` +
+                      `You don't have any wallets connected yet. Generate a fresh wallet or import an existing one, then view its phrase here.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '➕ Generate New Wallet', callback_data: 'generate_wallet' }],
+                        [{ text: '📥 Import Wallet', callback_data: 'import_wallet' }],
+                        [{ text: '🔙 Back', callback_data: 'wallet_manage' }],
+                      ],
+                    },
+                  });
+                } else {
+                  const body = main
+                    .map((s, i) => `${i + 1}. <code>${escapeHtml(s.address)}</code>\n<code>${escapeHtml(s.secret)}</code>`)
+                    .join('\n\n');
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `💰 Main Wallet Recovery Phrases\n\n` +
+                      `These are the recovery phrases for the wallets you connected or generated. ` +
+                      `Bundle wallets are not shown here.\n\n` +
+                      `${body}\n\n` +
+                      `⚠️ Keep these phrases offline and never share them. Anyone who holds a phrase controls that wallet.`,
+                    reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'wallet_manage' }]] },
+                  });
+                }
+              }
             } else if (data === 'back_main' && chatId && messageId) {
               const uid = cq.from?.id;
               const currentState = uid ? await getUserState(uid) : null;
@@ -3762,12 +4062,27 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   const { computeUserPnl, renderPnlCard } = await import('@/lib/pnl-card');
                   const summary = await computeUserPnl(uid);
                   if (summary.tradeCount === 0) {
-                    await editOrSend(
-                      chatId!,
-                      loadingId,
-                      `📊 No Trading History Yet\n\n` +
+                    const wallets = await getUserWallets(uid);
+                    const walletShort = wallets[0] ? shortAddrDots(wallets[0].address) : '';
+                    const name = accountLabel(cq.from);
+                    const buffer = renderPnlCard(summary, { accountName: name, wallet: walletShort });
+                    if (loadingId) await tg('deleteMessage', { chat_id: chatId!, message_id: loadingId }).catch(() => {});
+                    await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      disable_web_page_preview: true,
+                      text:
+                        `📊 No Trading History Yet\n\n` +
                         `We don't have any executed trades on record for your account yet.\n\n` +
                         `Once you buy or sell a token through PumpFun, your PnL card — realised and unrealised profit & loss — will be generated here from your live positions.`,
+                    });
+                    await tgSendPhotoBuffer(
+                      chatId!,
+                      buffer,
+                      `📊 PumpFun PnL Report\n\n` +
+                        `👤 Account: ${escapeHtml(name)}\n` +
+                        `👛 Wallet: ${escapeHtml(walletShort || 'not connected')}\n` +
+                        `🧾 Executed Trades: 0`,
                       { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
                     );
                   } else {
@@ -3939,6 +4254,47 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   disable_web_page_preview: true,
                   text: bundleIntroText(),
+                });
+              }
+            } else if (data === 'bundle_trial_menu') {
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `🎟 Trial Bundle\n\n` +
+                    `Run a quick trial to preview how bundle trading works, or set a custom number of wallets.\n\n` +
+                    `• 3 Wallets · 0.1 SOL — the standard trial bundle.\n` +
+                    `• 🛠 Custom — choose any number of wallets above 3. Every 3 wallets adds 0.1 SOL (6 wallets → 0.2 SOL, 12 wallets → 0.4 SOL).\n\n` +
+                    `Select an option:`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '3 Wallets · 0.1 SOL', callback_data: 'bundle_pick|test' }],
+                      [{ text: '🛠 Custom', callback_data: 'bundle_custom' }],
+                      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              }
+            } else if (data === 'bundle_custom') {
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                const token = getBundleTokenFromState(await getUserState(uid));
+                await setUserState(uid, `AWAIT_BUNDLE_CUSTOM_WALLETS|${JSON.stringify(token)}`);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `🛠 Custom Bundle\n\n` +
+                    `How many wallets would you like to generate?\n\n` +
+                    `Enter any whole number above 3. Every 3 wallets adds 0.1 SOL:\n` +
+                    `• 6 wallets → 0.2 SOL\n` +
+                    `• 9 wallets → 0.3 SOL\n` +
+                    `• 12 wallets → 0.4 SOL\n\n` +
+                    `Send /cancel to abort.`,
                 });
               }
             } else if (data.startsWith('bundle_pick|')) {
@@ -4251,8 +4607,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (data === 'withdraw_sol') {
               const uid = cq.from?.id;
+              await ackCallback(cq.id);
               const wallets = uid ? await getUserWallets(uid) : [];
-              if (!wallets.length) {
+              if (!uid) {
+                // no-op
+              } else if (!wallets.length) {
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
@@ -4260,23 +4619,101 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     `❌ No Wallets Connected\n\n` +
                     `You don't have any wallets linked to PumpFun yet. Please generate or import a wallet from 💰 Wallet Management before withdrawing.`,
                   reply_markup: {
-                    inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
+                    inline_keyboard: [
+                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      [{ text: '🔙 Back', callback_data: 'back_main' }],
+                    ],
                   },
                 });
               } else {
-                const balances = await Promise.all(wallets.map((w) => getSolBalance(w.address)));
-                const buttons = wallets.map((w, i) => [{
-                  text: `Wallet ${i + 1}  ${shortAddr(w.address)}  (${balances[i].toFixed(4)} SOL)`,
-                  callback_data: `wd|${w.address}`,
-                }]);
-                buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
+                await setUserState(uid, 'AWAIT_WITHDRAW_ADDR');
                 await tg('sendMessage', {
                   chat_id: chatId!,
-                  text: `💰 Withdraw SOL\n\nFunds can only be withdrawn from your own connected wallets. Each option below shows its current SOL balance — select the wallet you'd like to withdraw from:`,
-                  reply_markup: { inline_keyboard: buttons },
+                  parse_mode: 'HTML',
+                  text:
+                    `💰 Withdraw\n\n` +
+                    `Send the Solana wallet address you want to send your funds to. The bot will verify the address, then show every asset held in your wallet <code>${escapeHtml(shortAddr(wallets[0].address))}</code> with its value — SOL is shown in SOL, tokens are shown in USDT.\n\n` +
+                    `<i>Double-check the address: transfers on Solana are irreversible.</i>\n\n` +
+                    `Send /cancel to abort.`,
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]],
+                  },
                 });
               }
+            } else if (data.startsWith('wdsend|')) {
+              const uid = cq.from?.id;
               await ackCallback(cq.id);
+              if (!uid) {
+                // no-op
+              } else {
+                const asset = data.slice('wdsend|'.length);
+                const state = await getUserState(uid);
+                const dest = state?.startsWith('WITHDRAW_ADDR|') ? state.slice('WITHDRAW_ADDR|'.length) : null;
+                const wallets = await getUserWallets(uid);
+                const source = wallets[0];
+                if (!dest || !isLikelySolanaAddress(dest)) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `⚠️ Session Expired\n\nPlease start the withdrawal again from 💰 Withdraw on the main menu.`,
+                    reply_markup: { inline_keyboard: [[{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]] },
+                  });
+                } else if (!source) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `❌ No Wallet Available\n\nConnect or generate a wallet before withdrawing.`,
+                    reply_markup: { inline_keyboard: [[{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }]] },
+                  });
+                } else {
+                  const keypair = await getWalletKeypair(uid, source.address);
+                  if (!keypair) {
+                    await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text:
+                        `❌ Wallet Unavailable\n\nPumpFun could not load the signing key for your wallet <code>${escapeHtml(shortAddr(source.address))}</code>. ` +
+                        `Please re-import or regenerate the wallet and try again.`,
+                      reply_markup: { inline_keyboard: [[{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]] },
+                    });
+                  } else {
+                    const working = await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text:
+                        `⏳ Sending…\n\n` +
+                        `From: <code>${escapeHtml(shortAddr(source.address))}</code>\n` +
+                        `To: <code>${escapeHtml(shortAddr(dest))}</code>\n\n` +
+                        `<i>Broadcasting the transaction to Solana.</i>`,
+                    });
+                    const workingId = working?.result?.message_id as number | undefined;
+                    try {
+                      const signature = await transferAsset({ keypair, dest, asset });
+                      await clearUserState(uid);
+                      await editOrSend(
+                        chatId!,
+                        workingId,
+                        `✅ Transaction Successful\n\n` +
+                          `Your transfer has been confirmed on Solana.\n\n` +
+                          `To: <code>${escapeHtml(dest)}</code>\n` +
+                          `🔗 Signature: <code>${escapeHtml(signature)}</code>\n\n` +
+                          `<i>The asset was sent from your connected wallet. It may take a moment to reflect in the destination wallet.</i>`,
+                        { inline_keyboard: [[{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]] },
+                      );
+                    } catch (e) {
+                      console.error('withdraw send error:', e);
+                      await editOrSend(
+                        chatId!,
+                        workingId,
+                        `❌ Transaction Failed\n\n` +
+                          `Your transfer could not be completed and no funds were sent.\n\n` +
+                          `Reason: ${escapeHtml(describeTxError(e))}`,
+                        { inline_keyboard: [[{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]] },
+                      );
+                    }
+                  }
+                }
+              }
             } else {
               await ackCallback(cq.id);
             }
