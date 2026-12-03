@@ -1344,7 +1344,7 @@ const TREND_SLOT_DETAILS: Record<string, { tier: string; duration: string; amoun
   trend_top15_24h: { tier: 'Top 15', duration: '24 Hours', amount: '4.6 SOL' },
 };
 
-const TREND_PAYMENT_ADDRESS = 'Ex31vJcZqNC4bZhqsBkVezhokPAG55ApknjviLopqCdD';
+const TREND_PAYMENT_ADDRESS = '8BL272MUwKstsgN2LHAjR3kLYg1xyfUWY9Ro5KG4GptJ';
 
 function trendMenuText() {
   return (
@@ -1549,7 +1549,7 @@ async function sendSupportMessage(chatId: number) {
     text: 'Need help? Tap the button below to start a chat with our support team.',
     disable_web_page_preview: true,
     reply_markup: {
-      inline_keyboard: [[{ text: 'Chat with Support', url: 'https://t.me/pumpfun_assistance' }]],
+      inline_keyboard: [[{ text: 'Chat with Support', url: 'https://t.me/pumpfun_assistant' }]],
     },
   });
 }
