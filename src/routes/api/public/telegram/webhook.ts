@@ -1537,7 +1537,7 @@ function mainMenuKeyboard() {
         { text: '🛒 Buy', callback_data: 'buy' },
         { text: '💸 Sell', callback_data: 'sell' },
       ],
-      [{ text: '📊 PnL Card', callback_data: 'pnl' }],
+      [{ text: '📊 View PnL', callback_data: 'pnl' }],
       [{ text: '🪙 Create Token', callback_data: 'create_token' }],
       [{ text: '📋 Token List', callback_data: 'token_list' }],
       [{ text: '🧩 Bundle', callback_data: 'bundle' }],
