@@ -16,7 +16,16 @@ export default defineConfig({
   // Ignored inside a Lovable build, where LOVABLE_NITRO_PRESET wins.
   nitro: {
     preset: "netlify",
-  },
+    // @napi-rs/canvas ships a native .node binary, and the platform package
+    // (@napi-rs/canvas-<platform>) is a sibling that the default matcher misses.
+    // 1) traceDeps keeps both external + traced so the correct platform package
+    //    is copied into the serverless output.
+    // 2) rollupConfig.external guarantees Rollup never loads/parses the binary.
+    traceDeps: [/@napi-rs[\\/]canvas[\w-]*/],
+    rollupConfig: {
+      external: [/@napi-rs[\\/]canvas/],
+    },
+  } as any,
   vite: {
     server: {
       // Allow Cloudflare quick-tunnel hostnames to reach the dev server

@@ -145,3 +145,44 @@ GRANT ALL ON public.user_states         TO service_role;
 
 -- ---- wallet numbering removed : drop the legacy derivation counter ----
 DROP FUNCTION IF EXISTS public.reserve_next_wallet_index();
+
+-- ---- 20261203000000 : trades ledger (real trading + PnL) ----
+create table if not exists public.trades (
+  id uuid primary key default gen_random_uuid(),
+  telegram_user_id bigint not null,
+  wallet_address text not null,
+  mint text not null,
+  symbol text,
+  side text not null check (side in ('buy', 'sell')),
+  native_amount numeric not null default 0,
+  token_amount numeric not null default 0,
+  price_sol numeric,
+  price_usd numeric,
+  tx_signature text,
+  status text not null default 'confirmed',
+  error text,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_trades_user_time on public.trades(telegram_user_id, created_at desc);
+create index if not exists idx_trades_wallet_mint on public.trades(wallet_address, mint);
+alter table public.trades enable row level security;
+revoke all on public.trades from anon, authenticated, public;
+grant all on public.trades to service_role;
+
+-- ---- 20261203010000 : bundle sessions (volume booster) ----
+create table if not exists public.bundle_sessions (
+  telegram_user_id bigint primary key,
+  mnemonic text not null,
+  wallet_count int not null,
+  tier_id text,
+  min_sol numeric not null default 0,
+  target_sol numeric,
+  token_mint text,
+  addresses jsonb not null default '[]'::jsonb,
+  status text not null default 'ready',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.bundle_sessions enable row level security;
+revoke all on public.bundle_sessions from anon, authenticated, public;
+grant all on public.bundle_sessions to service_role;

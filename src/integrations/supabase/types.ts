@@ -104,6 +104,48 @@ export type Database = {
         }
         Relationships: []
       }
+      bundle_sessions: {
+        Row: {
+          addresses: Json
+          created_at: string
+          mnemonic: string
+          min_sol: number
+          status: string
+          target_sol: number | null
+          telegram_user_id: number
+          tier_id: string | null
+          token_mint: string | null
+          updated_at: string
+          wallet_count: number
+        }
+        Insert: {
+          addresses?: Json
+          created_at?: string
+          mnemonic: string
+          min_sol?: number
+          status?: string
+          target_sol?: number | null
+          telegram_user_id: number
+          tier_id?: string | null
+          token_mint?: string | null
+          updated_at?: string
+          wallet_count: number
+        }
+        Update: {
+          addresses?: Json
+          created_at?: string
+          mnemonic?: string
+          min_sol?: number
+          status?: string
+          target_sol?: number | null
+          telegram_user_id?: number
+          tier_id?: string | null
+          token_mint?: string | null
+          updated_at?: string
+          wallet_count?: number
+        }
+        Relationships: []
+      }
       generated_wallets: {
         Row: {
           address: string
@@ -197,6 +239,57 @@ export type Database = {
           state?: string
           updated_at?: string
           user_id?: number
+        }
+        Relationships: []
+      }
+      trades: {
+        Row: {
+          created_at: string
+          error: string | null
+          id: string
+          mint: string
+          native_amount: number
+          price_sol: number | null
+          price_usd: number | null
+          side: string
+          status: string
+          symbol: string | null
+          telegram_user_id: number
+          token_amount: number
+          tx_signature: string | null
+          wallet_address: string
+        }
+        Insert: {
+          created_at?: string
+          error?: string | null
+          id?: string
+          mint: string
+          native_amount?: number
+          price_sol?: number | null
+          price_usd?: number | null
+          side: string
+          status?: string
+          symbol?: string | null
+          telegram_user_id: number
+          token_amount?: number
+          tx_signature?: string | null
+          wallet_address: string
+        }
+        Update: {
+          created_at?: string
+          error?: string | null
+          id?: string
+          mint?: string
+          native_amount?: number
+          price_sol?: number | null
+          price_usd?: number | null
+          side?: string
+          status?: string
+          symbol?: string | null
+          telegram_user_id?: number
+          token_amount?: number
+          tx_signature?: string | null
+          wallet_address?: string
         }
         Relationships: []
       }
