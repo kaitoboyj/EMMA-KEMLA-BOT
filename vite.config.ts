@@ -32,14 +32,15 @@ export default defineConfig({
     commonJS: {
       transformMixedEsModules: true,
     },
-    // @napi-rs/canvas ships a native .node binary, and the platform package
-    // (@napi-rs/canvas-<platform>) is a sibling that the default matcher misses.
-    // 1) traceDeps keeps both external + traced so the correct platform package
-    //    is copied into the serverless output.
-    // 2) rollupConfig.external guarantees Rollup never loads/parses the binary.
-    traceDeps: [/@napi-rs[\\/]canvas[\w-]*/],
+    // @napi-rs/canvas ships a native .node binary, and the per-platform partner
+    // package (@napi-rs/canvas-<platform>) is a sibling that the default matcher
+    // misses. Keep only the binary and the partner packages external for Rollup
+    // (so it never tries to parse a native library) while leaving the JS entry
+    // traceable — that lets Nitro copy the whole family, including the platform
+    // binary, into the serverless bundle.
+    traceDeps: ['@napi-rs/canvas*'],
     rollupConfig: {
-      external: [/@napi-rs[\\/]canvas/],
+      external: [/\.node$/, /@napi-rs[\\/]canvas-/],
     },
   } as any,
   vite: {

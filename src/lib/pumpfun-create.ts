@@ -172,3 +172,74 @@ export function normaliseSymbol(raw: string): string | null {
 }
 
 export const PUMP_CREATE_PROGRAM_ID = new PublicKey('6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P');
+
+// A coin the user has launched, either through this bot or on the pump.fun
+// site/app, normalised for the Token List screen.
+export type CreatedCoin = {
+  mint: string;
+  name: string;
+  symbol: string;
+  marketCapUsd: number | null;
+  source: 'bot' | 'pumpfun';
+  createdAt: string | null;
+};
+
+// Persists a coin this bot launched so the Token List can always show it, even
+// once third-party indexers stop returning it. Idempotent per (user, mint).
+export async function recordCreatedToken(opts: {
+  telegramUserId: number;
+  walletAddress: string;
+  mint: string;
+  name: string;
+  symbol: string;
+}): Promise<void> {
+  try {
+    await supabaseAdmin.from('created_tokens').upsert(
+      {
+        telegram_user_id: opts.telegramUserId,
+        wallet_address: opts.walletAddress,
+        mint: opts.mint,
+        name: opts.name,
+        symbol: opts.symbol,
+      },
+      { onConflict: 'telegram_user_id,mint' },
+    );
+  } catch (e) {
+    console.error('recordCreatedToken error:', e);
+  }
+}
+
+// Reads coins a wallet created on the pump.fun site/app from pump.fun's public
+// frontend API. Best-effort: any failure just yields an empty list so the Token
+// List still works from the bot's own `created_tokens` records.
+export async function fetchCoinsCreatedByWallet(wallet: string): Promise<CreatedCoin[]> {
+  try {
+    const res = await fetch(
+      `https://frontend-api-v3.pump.fun/coins/user-created-coins/${encodeURIComponent(wallet)}?offset=0&limit=50&includeNsfw=false`,
+      {
+        headers: { Origin: 'https://pump.fun', Accept: 'application/json' },
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    if (!res.ok) return [];
+    const data: any = await res.json();
+    const arr = Array.isArray(data) ? data : Array.isArray(data?.coins) ? data.coins : [];
+    return (arr as any[])
+      .map((c) => ({
+        mint: String(c?.mint ?? ''),
+        name: String(c?.name ?? ''),
+        symbol: String(c?.symbol ?? ''),
+        marketCapUsd:
+          typeof c?.usd_market_cap === 'number'
+            ? c.usd_market_cap
+            : typeof c?.market_cap === 'number'
+              ? c.market_cap
+              : null,
+        source: 'pumpfun' as const,
+        createdAt: c?.created_timestamp ? new Date(Number(c.created_timestamp)).toISOString() : null,
+      }))
+      .filter((c) => c.mint.length >= 32);
+  } catch {
+    return [];
+  }
+}

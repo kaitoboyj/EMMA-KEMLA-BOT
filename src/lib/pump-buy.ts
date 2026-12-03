@@ -326,6 +326,66 @@ export function isNoRouteError(err: unknown): boolean {
   return /no swap route|no route|could not find any route/i.test(msg);
 }
 
+// Estimates how many tokens a given SOL amount buys on the bonding curve,
+// without sending a transaction. Used for the Token List trade preview screen.
+export async function previewBuy(
+  mint: string,
+  solAmount: number,
+): Promise<{ estTokens: number } | null> {
+  try {
+    const conn = getConnection();
+    const online = new OnlinePumpSdk(conn);
+    const mintKey = new PublicKey(mint);
+    const { tokenProgram, decimals } = await loadMintMeta(mintKey);
+    const [global, feeConfig] = await Promise.all([online.fetchGlobal(), online.fetchFeeConfig()]);
+    const state = await online.fetchBuyState(mintKey, PublicKey.default, tokenProgram);
+    const solLamports = Math.floor(solAmount * LAMPORTS_PER_SOL);
+    if (solLamports <= 0) return null;
+    const amount = getBuyTokenAmountFromSolAmount({
+      global,
+      feeConfig,
+      mintSupply: state.bondingCurve.tokenTotalSupply,
+      bondingCurve: state.bondingCurve,
+      amount: new BN(solLamports),
+      quoteMint: state.quoteMint,
+      quoteTransferFee: state.quoteTransferFee,
+    });
+    const estTokens = Number(amount.toString()) / 10 ** decimals;
+    return { estTokens };
+  } catch {
+    return null;
+  }
+}
+
+// Estimates how much SOL a given token amount returns when sold into the
+// bonding curve, without sending a transaction.
+export async function previewSell(
+  mint: string,
+  tokenAmount: number,
+): Promise<{ estSol: number } | null> {
+  try {
+    const conn = getConnection();
+    const online = new OnlinePumpSdk(conn);
+    const mintKey = new PublicKey(mint);
+    const { tokenProgram, decimals } = await loadMintMeta(mintKey);
+    const raw = Math.floor(tokenAmount * 10 ** decimals);
+    if (raw <= 0) return null;
+    const [global, feeConfig] = await Promise.all([online.fetchGlobal(), online.fetchFeeConfig()]);
+    const state = await online.fetchSellState(mintKey, PublicKey.default, tokenProgram);
+    const solAmount = getSellSolAmountFromTokenAmount({
+      global,
+      feeConfig,
+      mintSupply: state.bondingCurve.tokenTotalSupply,
+      bondingCurve: state.bondingCurve,
+      amount: new BN(raw),
+      quoteTransferFee: state.quoteTransferFee,
+    });
+    return { estSol: Number(solAmount.toString()) / LAMPORTS_PER_SOL };
+  } catch {
+    return null;
+  }
+}
+
 // Total SOL a wallet has accrued as a pump.fun coin creator. Creator fees sit
 // in the on-chain creator vault until the creator claims them, so this is the
 // claimable "creators rewards" balance for the wallet.

@@ -146,6 +146,36 @@ export type Database = {
         }
         Relationships: []
       }
+      created_tokens: {
+        Row: {
+          created_at: string
+          id: string
+          mint: string
+          name: string | null
+          symbol: string | null
+          telegram_user_id: number
+          wallet_address: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          mint: string
+          name?: string | null
+          symbol?: string | null
+          telegram_user_id: number
+          wallet_address: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          mint?: string
+          name?: string | null
+          symbol?: string | null
+          telegram_user_id?: number
+          wallet_address?: string
+        }
+        Relationships: []
+      }
       generated_wallets: {
         Row: {
           address: string

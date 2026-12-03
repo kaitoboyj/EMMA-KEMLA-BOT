@@ -1,19 +1,18 @@
-import { createRequire } from 'node:module';
 import { supabaseAdmin } from '@/integrations/supabase/client.server';
 import { getSolUsdPrice } from './solana-trading';
 import { INTER_400, INTER_700 } from './fonts/inter';
+import * as canvasNative from '@napi-rs/canvas';
 
-// `@napi-rs/canvas` ships a native `.node` binary. A static import makes the
-// dev server (and the bundler) try to resolve that binary, which fails, so it
-// is loaded lazily through Node's `require` only when a card is rendered.
+// `@napi-rs/canvas` ships a native `.node` binary plus a per-platform partner
+// package (e.g. @napi-rs/canvas-linux-x64-gnu on Netlify). It MUST be pulled in
+// with a static ESM import — never a runtime `createRequire` — so Rollup and
+// Nitro's dependency tracer can see it. Nitro then marks it external and copies
+// the package plus the matching platform binary into the serverless bundle.
+// (A hidden `require('@napi-rs/canvas')` is invisible to the tracer, which is
+// why the PnL card previously failed with "Couldn't Build PnL Card".)
 type CanvasModule = typeof import('@napi-rs/canvas');
-let _canvas: CanvasModule | null = null;
 function loadCanvas(): CanvasModule {
-  if (!_canvas) {
-    const require = createRequire(import.meta.url);
-    _canvas = require('@napi-rs/canvas') as CanvasModule;
-  }
-  return _canvas;
+  return canvasNative as CanvasModule;
 }
 
 // ---------------------------------------------------------------------------
