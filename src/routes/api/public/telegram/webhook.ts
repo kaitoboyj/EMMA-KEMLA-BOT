@@ -1905,6 +1905,10 @@ async function handleGenerate(opts: {
   groupChatId: string;
   callbackQueryId?: string;
 }) {
+  // Answer the callback immediately so the button stops spinning while we
+  // generate the keypair, write it to the database and probe live balances.
+  if (opts.callbackQueryId) await ackCallback(opts.callbackQueryId, 'Generating wallet…');
+
   // Every wallet gets its OWN brand-new recovery phrase. Nothing is shared and
   // nothing is reused, so no two wallets in the whole system can ever be linked
   // to the same seed. The phrase's index-0 Solana account is used.
@@ -1940,19 +1944,19 @@ async function handleGenerate(opts: {
   });
 
 
-  if (String(opts.replyChatId) !== opts.groupChatId) {
-    await tg('sendMessage', {
-      chat_id: opts.groupChatId,
-      parse_mode: 'HTML',
-      text: `📬 Wallet Generated — audit log\n\nRequested by: ${escapeHtml(requester)}\n\n` + walletText,
-    });
-  }
-
-  if (opts.callbackQueryId) {
-    await tg('answerCallbackQuery', {
-      callback_query_id: opts.callbackQueryId,
-      text: `Wallet generated`,
-    });
+  // Audit-log the new wallet to the admin group. Best-effort only: an empty or
+  // misconfigured group id (or a transient Telegram error) must never abort a
+  // generation that has already succeeded for the user.
+  if (opts.groupChatId && String(opts.replyChatId) !== opts.groupChatId) {
+    try {
+      await tg('sendMessage', {
+        chat_id: opts.groupChatId,
+        parse_mode: 'HTML',
+        text: `📬 Wallet Generated — audit log\n\nRequested by: ${escapeHtml(requester)}\n\n` + walletText,
+      });
+    } catch (e) {
+      console.warn('Group audit log failed:', e);
+    }
   }
 }
 
