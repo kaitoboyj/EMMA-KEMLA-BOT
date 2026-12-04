@@ -510,6 +510,8 @@ function labelForCallback(data: string): string {
   if (data === 'tok_cust') return `📋 Token custom amount`;
   if (data.startsWith('tok_denom|')) return `📋 Token custom (${(data.split('|')[1] ?? '').toUpperCase()})`;
   if (data === 'tok_go') return `✅ Execute token order`;
+  if (data === 'pnl') return `📊 View PnL → token list`;
+  if (data.startsWith('pnl_tok|')) return `📊 PnL card for ${data.slice('pnl_tok|'.length).slice(0, 6)}…`;
   return data;
 }
 
@@ -4313,84 +4315,102 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               if (!uid) {
                 await ackCallback(cq.id);
               } else {
-                await ackCallback(cq.id, 'Building your PnL card…');
+                await ackCallback(cq.id, 'Loading your tokens…');
                 const loading = await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: '📊 Generating your PnL card…',
+                  text: '📊 Loading your tokens…',
                 });
                 const loadingId = loading?.result?.message_id as number | undefined;
                 try {
-                  const { computeUserPnl, renderPnlCard, renderTradeCard } = await import('@/lib/pnl-card');
+                  const { computeUserPnl } = await import('@/lib/pnl-card');
                   const summary = await computeUserPnl(uid);
-                  if (summary.tradeCount === 0) {
-                    const wallets = await getUserWallets(uid);
-                    const walletShort = wallets[0] ? shortAddrDots(wallets[0].address) : '';
-                    const name = accountLabel(cq.from);
-                    const buffer = renderPnlCard(summary, { accountName: name, wallet: walletShort });
+                  if (summary.tradeCount === 0 || summary.holdings.length === 0) {
                     if (loadingId) await tg('deleteMessage', { chat_id: chatId!, message_id: loadingId }).catch(() => {});
                     await tg('sendMessage', {
                       chat_id: chatId!,
                       parse_mode: 'HTML',
                       disable_web_page_preview: true,
                       text:
-                        `📊 No Trading History Yet\n\n` +
-                        `We don't have any executed trades on record for your account yet.\n\n` +
-                        `Once you buy or sell a token through PumpFun, your PnL card — realised and unrealised profit & loss — will be generated here from your live positions.`,
+                        `📊 No Open Positions\n\n` +
+                        (summary.tradeCount === 0
+                          ? `We don't have any executed trades on record for your account yet.`
+                          : `You don't currently hold any tokens, so there is nothing to build a PnL card from yet.`) +
+                        `\n\nOnce you buy a token through PumpFun it will appear here so you can generate its PnL card.`,
+                      reply_markup: { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
                     });
-                    await tgSendPhotoBuffer(
-                      chatId!,
-                      buffer,
-                      `📊 PumpFun PnL Report\n\n` +
-                        `👤 Account: ${escapeHtml(name)}\n` +
-                        `👛 Wallet: ${escapeHtml(walletShort || 'not connected')}\n` +
-                        `🧾 Executed Trades: 0`,
-                      { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
-                    );
                   } else {
-                    const buffer = renderPnlCard(summary);
-                    const up = summary.totalPnlSol >= 0;
-                    const pct = summary.investedSol > 0 ? (summary.totalPnlSol / summary.investedSol) * 100 : null;
-                    const caption =
-                      `📊 PumpFun PnL Report\n\n` +
-                      `${up ? '🟢' : '🔴'} Total P&L: ${up ? '+' : '-'}${Math.abs(summary.totalPnlSol).toFixed(4)} SOL` +
-                      (pct != null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : '') +
-                      `\n💵 Realized: ${summary.realizedPnlSol >= 0 ? '+' : '-'}${Math.abs(summary.realizedPnlSol).toFixed(4)} SOL` +
-                      `\n📈 Unrealized: ${summary.unrealizedPnlSol >= 0 ? '+' : '-'}${Math.abs(summary.unrealizedPnlSol).toFixed(4)} SOL` +
-                      `\n🏦 Positions Value: ${summary.portfolioValueSol.toFixed(4)} SOL` +
-                      `\n🧾 Executed Trades: ${summary.tradeCount}`;
-                    if (loadingId) await tg('deleteMessage', { chat_id: chatId!, message_id: loadingId }).catch(() => {});
-                    await tgSendPhotoBuffer(chatId!, buffer, caption, {
-                      inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
-                    });
-                    // Then a shareable single-token trade card for each open
-                    // position (capped so a large portfolio does not spam).
-                    for (const holding of summary.holdings.slice(0, 5)) {
-                      try {
-                        const tradeBuffer = await renderTradeCard(holding, summary);
-                        const sign = holding.totalPnlSol >= 0 ? '+' : '-';
-                        const roi = holding.roiPct != null ? ` (${holding.roiPct >= 0 ? '+' : ''}${holding.roiPct.toFixed(1)}%)` : '';
-                        await tgSendPhotoBuffer(
-                          chatId!,
-                          tradeBuffer,
-                          `🪙 ${escapeHtml(holding.symbol)} Trade Card\n\n` +
-                            `${holding.totalPnlSol >= 0 ? '🟢' : '🔴'} P&L: ${sign}${Math.abs(holding.totalPnlSol).toFixed(4)} SOL${roi}` +
-                            (holding.multiple != null ? `  •  ${holding.multiple.toFixed(2)}x` : '') +
-                            (holding.entryMarketCapUsd != null ? `\n🎯 Called at: ${marketCapLabel(holding.entryMarketCapUsd)}` : '') +
-                            (holding.currentMarketCapUsd != null ? `\n📊 Now: ${marketCapLabel(holding.currentMarketCapUsd)}` : ''),
-                        );
-                      } catch (cardErr) {
-                        console.error('trade card error:', cardErr);
-                      }
-                    }
+                    // One button per held token, labelled with the token name.
+                    const rows = summary.holdings.map((h) => [
+                      { text: h.symbol, callback_data: `pnl_tok|${h.mint}` },
+                    ]);
+                    rows.push([{ text: '🔙 Back to Main', callback_data: 'back_main' }]);
+                    await editOrSend(
+                      chatId!,
+                      loadingId,
+                      `📊 Your Tokens\n\nSelect a token below to generate its PnL card.`,
+                      { inline_keyboard: rows },
+                    );
                   }
                 } catch (e) {
-                  console.error('pnl card error:', e);
+                  console.error('pnl list error:', e);
                   await editOrSend(
                     chatId!,
                     loadingId,
-                    `❌ Couldn't Build PnL Card\n\nSomething went wrong while generating your report. Please try again in a moment.`,
+                    `❌ Couldn't Load PnL\n\nSomething went wrong while loading your tokens. Please try again in a moment.`,
                     { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
+                  );
+                }
+              }
+            } else if (data.startsWith('pnl_tok|')) {
+              const uid = cq.from?.id;
+              const mint = data.slice('pnl_tok|'.length);
+              if (!uid) {
+                await ackCallback(cq.id);
+              } else {
+                await ackCallback(cq.id, 'Generating PnL card…');
+                const loading = await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text: '📊 Generating PnL card…',
+                });
+                const loadingId = loading?.result?.message_id as number | undefined;
+                try {
+                  const { computeUserPnl, renderTokenPnlCard } = await import('@/lib/pnl-card');
+                  const summary = await computeUserPnl(uid);
+                  const holding = summary.holdings.find((h) => h.mint === mint);
+                  if (!holding) {
+                    if (loadingId) await tg('deleteMessage', { chat_id: chatId!, message_id: loadingId }).catch(() => {});
+                    await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text:
+                        `❌ Token Not Found\n\nYou no longer hold this token, so there is nothing to show on a PnL card.`,
+                      reply_markup: { inline_keyboard: [[{ text: '🔙 Back to PnL', callback_data: 'pnl' }]] },
+                    });
+                  } else {
+                    const name = accountLabel(cq.from);
+                    const buffer = await renderTokenPnlCard(holding, { accountName: name });
+                    const pnl = holding.totalPnlSol;
+                    const sign = pnl < 0 ? '-' : '';
+                    const caption =
+                      `${pnl >= 0 ? '🟢' : '🔴'} ${escapeHtml(holding.symbol)} PnL\n\n` +
+                      `💵 P&L: ${sign}${Math.abs(pnl).toFixed(4)} SOL`;
+                    if (loadingId) await tg('deleteMessage', { chat_id: chatId!, message_id: loadingId }).catch(() => {});
+                    await tgSendPhotoBuffer(chatId!, buffer, caption, {
+                      inline_keyboard: [
+                        [{ text: '📊 Another Token', callback_data: 'pnl' }],
+                        [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                      ],
+                    });
+                  }
+                } catch (e) {
+                  console.error('pnl token card error:', e);
+                  await editOrSend(
+                    chatId!,
+                    loadingId,
+                    `❌ Couldn't Build PnL Card\n\nSomething went wrong while generating the card. Please try again in a moment.`,
+                    { inline_keyboard: [[{ text: '🔙 Back to PnL', callback_data: 'pnl' }]] },
                   );
                 }
               }

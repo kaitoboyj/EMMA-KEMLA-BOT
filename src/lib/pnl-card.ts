@@ -310,46 +310,12 @@ export async function computeUserPnl(userId: number): Promise<PnlSummary> {
 const C = {
   bg1: '#02100A',
   bg2: '#0A2A17',
-  panel: 'rgba(255,255,255,0.05)',
   panelBorder: 'rgba(134,243,136,0.20)',
-  accent: '#86F388',
-  accentSoft: '#3BE27A',
   text: '#EBFBF1',
   muted: '#8FB7A3',
-  faint: '#5B7C6C',
   green: '#86F388',
   red: '#FF6B6B',
-  white: '#FFFFFF',
 };
-
-function roundedRect(ctx: any, x: number, y: number, w: number, h: number, r: number) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
-
-function fmtSol(n: number | null): string {
-  if (n == null || !Number.isFinite(n)) return '—';
-  const abs = Math.abs(n);
-  if (abs >= 1000) return n.toFixed(0);
-  if (abs >= 1) return n.toFixed(3);
-  return n.toFixed(5);
-}
-
-function fmtUsd(n: number | null): string {
-  if (n == null || !Number.isFinite(n)) return '—';
-  const abs = Math.abs(n);
-  const sign = n < 0 ? '-' : '';
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(2)}K`;
-  if (abs >= 1) return `${sign}$${abs.toFixed(2)}`;
-  return `${sign}$${abs.toFixed(4)}`;
-}
 
 function fmtAmount(n: number): string {
   const abs = Math.abs(n);
@@ -360,27 +326,16 @@ function fmtAmount(n: number): string {
   return n.toPrecision(3);
 }
 
-// Compact market-cap formatter: 65.8K / 1.24M / 320.5M.
-function fmtMcap(n: number | null): string {
-  if (n == null || !Number.isFinite(n)) return '—';
+// SOL amount with trailing zeros trimmed: 1 → "1", 0.5 → "0.5", 1.25 → "1.25".
+function fmtSolShort(n: number): string {
   const abs = Math.abs(n);
-  if (abs >= 1_000_000_000) return `$${(abs / 1_000_000_000).toFixed(2)}B`;
-  if (abs >= 1_000_000) return `$${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `$${(abs / 1_000).toFixed(1)}K`;
-  return `$${abs.toFixed(2)}`;
-}
-
-// Human duration like "14h 36m", "2d 3h", "36m", "<1m".
-function fmtDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '—';
-  const s = Math.floor(ms / 1000);
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m`;
-  return '<1m';
+  let s: string;
+  if (abs >= 1000) s = abs.toFixed(0);
+  else if (abs >= 1) s = abs.toFixed(3);
+  else if (abs >= 0.01) s = abs.toFixed(4);
+  else s = abs.toFixed(6);
+  if (s.includes('.')) s = s.replace(/0+$/, '').replace(/\.$/, '');
+  return s;
 }
 
 function truncate(ctx: any, text: string, maxWidth: number): string {
@@ -408,279 +363,21 @@ async function loadLogo(url: string | null): Promise<any | null> {
   }
 }
 
-function paintBackground(ctx: any, W: number, H: number, accent: string) {
-  const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, C.bg1);
-  bg.addColorStop(1, C.bg2);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = accent;
-  ctx.fillRect(0, 0, W, 6);
-}
-
-// Left-aligned brand wordmark + status dot.
-function drawBrand(ctx: any, x: number, y: number, accent: string) {
-  ctx.fillStyle = C.text;
-  ctx.font = FONT(28, '700');
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillText('PumpFun', x, y);
-  const w = ctx.measureText('PumpFun').width;
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.arc(x + w + 10, y - 9, 6, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawStatBox(
-  ctx: any,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  label: string,
-  value: string,
-  valueColor: string,
-  sub?: string,
-) {
-  ctx.fillStyle = C.panel;
-  roundedRect(ctx, x, y, w, h, 14);
-  ctx.fill();
-  ctx.strokeStyle = C.panelBorder;
-  ctx.lineWidth = 1;
-  roundedRect(ctx, x, y, w, h, 14);
-  ctx.stroke();
-
-  ctx.textAlign = 'left';
-  ctx.fillStyle = C.muted;
-  ctx.font = FONT(12, '400');
-  ctx.fillText(label.toUpperCase(), x + 16, y + 28);
-
-  ctx.fillStyle = valueColor;
-  ctx.font = FONT(sub ? 26 : 30, '700');
-  ctx.fillText(value, x + 16, sub ? y + 62 : y + 66);
-
-  if (sub) {
-    ctx.fillStyle = C.muted;
-    ctx.font = FONT(13, '400');
-    ctx.fillText(sub, x + 16, y + 88);
-  }
-}
-
 // ---------------------------------------------------------------------------
-// Portfolio summary card
+// Single-token PnL card
 // ---------------------------------------------------------------------------
-export function renderPnlCard(
-  summary: PnlSummary,
-  opts: { label?: string; accountName?: string; wallet?: string } = {},
-): Buffer {
-  ensureFonts();
-
-  const allRows = summary.holdings;
-  const showRows = allRows.slice(0, 8);
-  const extraCount = Math.max(0, allRows.length - showRows.length);
-
-  const W = 1000;
-  const PAD = 46;
-  const ROW_H = 62;
-  const bodyRows = showRows.length > 0 ? showRows.length : 1;
-  const H = 610 + bodyRows * ROW_H + (extraCount > 0 ? 34 : 0);
-
-  const canvas = loadCanvas().createCanvas(W, H);
-  const ctx = canvas.getContext('2d');
-
-  const up = summary.totalPnlSol >= 0;
-  const accent = up ? C.green : C.red;
-
-  paintBackground(ctx, W, H, accent);
-
-  let y = 70;
-  drawBrand(ctx, PAD, y, accent);
-
-  ctx.fillStyle = C.muted;
-  ctx.font = FONT(15, '400');
-  const dateStr = summary.generatedAt.toLocaleString('en-GB', { timeZone: 'UTC' }) + ' UTC';
-  ctx.textAlign = 'right';
-  ctx.fillText(dateStr, W - PAD, y - 8);
-  ctx.textAlign = 'left';
-
-  y += 28;
-  ctx.fillStyle = C.faint;
-  ctx.font = FONT(14, '400');
-  ctx.fillText('PORTFOLIO P&L REPORT', PAD, y);
-
-  const identity = [opts.accountName, opts.wallet].filter(Boolean).join('   ');
-  if (identity) {
-    ctx.textAlign = 'right';
-    ctx.fillStyle = C.muted;
-    ctx.font = FONT(14, '400');
-    ctx.fillText(truncate(ctx, identity, W - PAD - 286), W - PAD, y);
-    ctx.textAlign = 'left';
-  }
-
-  // Big total P&L
-  y += 58;
-  ctx.fillStyle = C.muted;
-  ctx.font = FONT(15, '400');
-  ctx.fillText('Total P&L', PAD, y);
-
-  y += 62;
-  const sign = summary.totalPnlSol >= 0 ? '+' : '-';
-  ctx.fillStyle = accent;
-  ctx.font = FONT(58, '700');
-  ctx.fillText(`${sign}${fmtSol(Math.abs(summary.totalPnlSol))} SOL`, PAD, y);
-
-  y += 42;
-  const usdTotal = summary.solUsd != null ? summary.totalPnlSol * summary.solUsd : null;
-  const pct = summary.investedSol > 0 ? (summary.totalPnlSol / summary.investedSol) * 100 : null;
-  ctx.font = FONT(20, '400');
-  ctx.fillStyle = C.text;
-  let secondary = `${usdTotal != null ? `${sign}${fmtUsd(Math.abs(usdTotal))}` : '— USD'}`;
-  if (pct != null) secondary += `   (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
-  ctx.fillText(secondary, PAD, y);
-
-  // Stat panels
-  y += 40;
-  const stats = [
-    { label: 'Realized P&L', value: summary.realizedPnlSol, sol: true },
-    { label: 'Unrealized P&L', value: summary.unrealizedPnlSol, sol: true },
-    { label: 'Positions Value', value: summary.portfolioValueSol, neutral: true },
-  ];
-  const gap = 18;
-  const boxW = (W - PAD * 2 - gap * 2) / 3;
-  const boxH = 96;
-  stats.forEach((s, i) => {
-    const bx = PAD + i * (boxW + gap);
-    ctx.fillStyle = C.panel;
-    roundedRect(ctx, bx, y, boxW, boxH, 14);
-    ctx.fill();
-    ctx.strokeStyle = C.panelBorder;
-    ctx.lineWidth = 1;
-    roundedRect(ctx, bx, y, boxW, boxH, 14);
-    ctx.stroke();
-
-    ctx.fillStyle = C.muted;
-    ctx.font = FONT(13, '400');
-    ctx.fillText(s.label.toUpperCase(), bx + 18, y + 30);
-
-    const col = s.neutral ? C.text : s.value >= 0 ? C.green : C.red;
-    ctx.fillStyle = col;
-    ctx.font = FONT(26, '700');
-    const vsign = s.value >= 0 && !s.neutral ? '+' : '';
-    ctx.fillText(`${vsign}${fmtSol(s.value)} SOL`, bx + 18, y + 64);
-  });
-
-  y += boxH + 44;
-
-  // Holdings table header
-  ctx.fillStyle = C.muted;
-  ctx.font = FONT(13, '400');
-  const colToken = PAD;
-  const colAmount = PAD + 430;
-  const colValue = PAD + 610;
-  ctx.fillText('TOKEN', colToken, y);
-  ctx.fillText('HOLDINGS', colAmount, y);
-  ctx.textAlign = 'right';
-  ctx.fillText('VALUE (SOL)', colValue + 60, y);
-  ctx.fillText('P&L', W - PAD, y);
-  ctx.textAlign = 'left';
-  y += 14;
-  ctx.strokeStyle = C.panelBorder;
-  ctx.beginPath();
-  ctx.moveTo(PAD, y);
-  ctx.lineTo(W - PAD, y);
-  ctx.stroke();
-  y += 12;
-
-  if (showRows.length === 0) {
-    ctx.fillStyle = C.faint;
-    ctx.font = FONT(16, '400');
-    ctx.fillText('No open positions yet — your filled buys will appear here.', PAD, y + 34);
-  } else {
-    showRows.forEach((h) => {
-      const rowMid = y + ROW_H / 2 + 4;
-
-      ctx.fillStyle = C.text;
-      ctx.font = FONT(17, '700');
-      ctx.fillText(truncate(ctx, h.symbol, 300), colToken, rowMid);
-
-      ctx.fillStyle = C.faint;
-      ctx.font = FONT(12, '400');
-      ctx.fillText(`${h.mint.slice(0, 4)}…${h.mint.slice(-4)}`, colToken, rowMid + 18);
-
-      ctx.fillStyle = C.muted;
-      ctx.font = FONT(16, '400');
-      ctx.fillText(fmtAmount(h.amount), colAmount, rowMid);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = C.text;
-      ctx.font = FONT(16, '400');
-      ctx.fillText(h.valueSol != null ? fmtSol(h.valueSol) : '—', colValue + 60, rowMid);
-
-      const pnl = h.unrealizedPnlSol;
-      const pnlCol = pnl == null ? C.faint : pnl >= 0 ? C.green : C.red;
-      ctx.fillStyle = pnlCol;
-      ctx.font = FONT(16, '700');
-      const pnlText = pnl == null ? '—' : `${pnl >= 0 ? '+' : '-'}${fmtSol(Math.abs(pnl))}`;
-      ctx.fillText(pnlText, W - PAD, rowMid);
-      ctx.font = FONT(12, '400');
-      ctx.fillStyle = C.faint;
-      const pnlPct = h.costSol > 0 && pnl != null ? (pnl / h.costSol) * 100 : null;
-      if (pnlPct != null) ctx.fillText(`${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%`, W - PAD, rowMid + 18);
-      ctx.textAlign = 'left';
-
-      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-      ctx.beginPath();
-      ctx.moveTo(PAD, y + ROW_H - 6);
-      ctx.lineTo(W - PAD, y + ROW_H - 6);
-      ctx.stroke();
-
-      y += ROW_H;
-    });
-
-    if (extraCount > 0) {
-      ctx.fillStyle = C.faint;
-      ctx.font = FONT(13, '400');
-      ctx.fillText(`+${extraCount} more position${extraCount === 1 ? '' : 's'} not shown`, PAD, y + 8);
-      y += 26;
-    }
-  }
-
-  // Footer
-  ctx.strokeStyle = C.panelBorder;
-  ctx.beginPath();
-  ctx.moveTo(PAD, H - 62);
-  ctx.lineTo(W - PAD, H - 62);
-  ctx.stroke();
-  ctx.fillStyle = C.faint;
-  ctx.font = FONT(13, '400');
-  const label = opts.label ? ` • ${opts.label}` : '';
-  ctx.fillText(
-    `PumpFun • Solana${label} • ${summary.tradeCount} executed trade${summary.tradeCount === 1 ? '' : 's'}`,
-    PAD,
-    H - 34,
-  );
-  ctx.textAlign = 'right';
-  ctx.fillText('Not financial advice', W - PAD, H - 34);
-  ctx.textAlign = 'left';
-
-  return canvas.toBuffer('image/png');
-}
-
-// ---------------------------------------------------------------------------
-// Single-token trade card
-// ---------------------------------------------------------------------------
-// One card per token, styled like a "call/trade" card: token logo + name,
-// entry market cap ("called at"), PnL with percentage and multiple, profit in
-// SOL + USD, current market cap, and time held.
-export async function renderTradeCard(
+// Token logo on the left, the profit/loss (in SOL) on the right — green when the
+// user is up, red when they are down — and the Telegram account name printed
+// along the bottom of the image.
+export async function renderTokenPnlCard(
   holding: PnlHolding,
-  summary: PnlSummary,
+  opts: { accountName?: string } = {},
 ): Promise<Buffer> {
   ensureFonts();
 
-  const W = 1000;
-  const H = 560;
-  const PAD = 46;
+  const W = 900;
+  const H = 480;
+  const PAD = 50;
 
   const canvas = loadCanvas().createCanvas(W, H);
   const ctx = canvas.getContext('2d');
@@ -688,29 +385,31 @@ export async function renderTradeCard(
   const up = holding.totalPnlSol >= 0;
   const accent = up ? C.green : C.red;
 
-  paintBackground(ctx, W, H, accent);
+  // Background + accent bar
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, C.bg1);
+  bg.addColorStop(1, C.bg2);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, W, 6);
 
-  const logo = await loadLogo(holding.logoUrl);
-
-  // Header
-  let y = 66;
-  drawBrand(ctx, PAD, y, accent);
-
-  ctx.fillStyle = C.muted;
-  ctx.font = FONT(15, '400');
-  ctx.textAlign = 'right';
-  ctx.fillText(summary.generatedAt.toLocaleString('en-GB', { timeZone: 'UTC' }) + ' UTC', W - PAD, y - 8);
-  ctx.textAlign = 'left';
-
-  y += 26;
-  ctx.fillStyle = C.faint;
-  ctx.font = FONT(13, '400');
-  ctx.fillText('TRADE P&L CARD', PAD, y);
+  // Brand
+  ctx.fillStyle = C.text;
+  ctx.font = FONT(26, '700');
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('PumpFun', PAD, 64);
+  const brandW = ctx.measureText('PumpFun').width;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(PAD + brandW + 10, 56, 6, 0, Math.PI * 2);
+  ctx.fill();
 
   // Token logo (circular) or a lettered placeholder
-  const r = 50;
+  const logo = await loadLogo(holding.logoUrl);
+  const r = 74;
   const cx = PAD + r;
-  const cy = 168;
+  const cy = 214;
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -722,10 +421,10 @@ export async function renderTradeCard(
     ctx.fillStyle = '#0E3A22';
     ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
     ctx.fillStyle = accent;
-    ctx.font = FONT(44, '700');
+    ctx.font = FONT(60, '700');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText((holding.symbol || '?').slice(0, 1).toUpperCase(), cx, cy + 2);
+    ctx.fillText((holding.symbol || '?').slice(0, 1).toUpperCase(), cx, cy + 3);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
   }
@@ -736,79 +435,43 @@ export async function renderTradeCard(
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Token identity
-  const tx = PAD + r * 2 + 26;
+  // Token name next to the logo
+  const tx = PAD + r * 2 + 30;
   ctx.fillStyle = C.text;
-  ctx.font = FONT(34, '700');
-  ctx.fillText(truncate(ctx, holding.symbol || '—', 430), tx, 150);
+  ctx.font = FONT(36, '700');
+  ctx.fillText(truncate(ctx, holding.symbol || '—', 300), tx, 196);
+  ctx.fillStyle = C.muted;
+  ctx.font = FONT(17, '400');
+  ctx.fillText(truncate(ctx, holding.name || holding.symbol || '', 300), tx, 224);
   ctx.fillStyle = C.muted;
   ctx.font = FONT(16, '400');
-  ctx.fillText(truncate(ctx, holding.name || holding.symbol || '', 430), tx, 178);
-  const entryText = holding.entryMarketCapUsd != null ? `called at ${fmtMcap(holding.entryMarketCapUsd)}` : 'entry market cap unavailable';
-  ctx.fillStyle = holding.entryMarketCapUsd != null ? C.accentSoft : C.faint;
-  ctx.font = FONT(16, '700');
-  ctx.fillText(entryText, tx, 204);
+  ctx.fillText(`Holding ${fmtAmount(holding.amount)} ${holding.symbol}`, tx, 254);
 
-  // Hero PnL (right aligned)
+  // Profit / loss on the right
   ctx.textAlign = 'right';
-  const sign = holding.totalPnlSol >= 0 ? '+' : '-';
   ctx.fillStyle = accent;
-  ctx.font = FONT(46, '700');
-  ctx.fillText(`${sign}${fmtSol(Math.abs(holding.totalPnlSol))} SOL`, W - PAD, 150);
-  ctx.fillStyle = C.text;
-  ctx.font = FONT(19, '400');
-  const usd = holding.pnlUsd != null ? `${sign}${fmtUsd(Math.abs(holding.pnlUsd))}` : '— USD';
-  ctx.fillText(usd, W - PAD, 182);
-  if (holding.roiPct != null || holding.multiple != null) {
-    ctx.fillStyle = accent;
-    ctx.font = FONT(19, '700');
-    const parts: string[] = [];
-    if (holding.roiPct != null) parts.push(`${holding.roiPct >= 0 ? '+' : ''}${holding.roiPct.toFixed(1)}%`);
-    if (holding.multiple != null) parts.push(`${holding.multiple.toFixed(2)}x`);
-    ctx.fillText(parts.join('   '), W - PAD, 210);
+  ctx.font = FONT(16, '700');
+  ctx.fillText(up ? 'PROFIT' : 'LOSS', W - PAD, 158);
+
+  const sign = holding.totalPnlSol < 0 ? '-' : '';
+  ctx.fillStyle = accent;
+  ctx.font = FONT(68, '700');
+  ctx.fillText(`${sign}${fmtSolShort(holding.totalPnlSol)} SOL`, W - PAD, 226);
+  ctx.textAlign = 'left';
+
+  // Telegram account name along the bottom
+  if (opts.accountName) {
+    ctx.strokeStyle = C.panelBorder;
+    ctx.beginPath();
+    ctx.moveTo(PAD, H - 74);
+    ctx.lineTo(W - PAD, H - 74);
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.text;
+    ctx.font = FONT(22, '700');
+    ctx.fillText(truncate(ctx, opts.accountName, W - PAD * 2), W / 2, H - 34);
+    ctx.textAlign = 'left';
   }
-  ctx.textAlign = 'left';
-
-  // Stat boxes
-  const gap = 16;
-  const boxW = (W - PAD * 2 - gap * 3) / 4;
-  const boxH = 108;
-  const by = 300;
-  const roiColor = holding.roiPct == null ? C.muted : holding.roiPct >= 0 ? C.green : C.red;
-  drawStatBox(ctx, PAD + 0 * (boxW + gap), by, boxW, boxH, 'Entry MCap', fmtMcap(holding.entryMarketCapUsd), C.text);
-  drawStatBox(ctx, PAD + 1 * (boxW + gap), by, boxW, boxH, 'Current MCap', fmtMcap(holding.currentMarketCapUsd), C.text);
-  drawStatBox(ctx, PAD + 2 * (boxW + gap), by, boxW, boxH, 'Time Held', fmtDuration(holding.heldMs), C.text);
-  drawStatBox(
-    ctx,
-    PAD + 3 * (boxW + gap),
-    by,
-    boxW,
-    boxH,
-    'Return',
-    holding.roiPct != null ? `${holding.roiPct >= 0 ? '+' : ''}${holding.roiPct.toFixed(0)}%` : '—',
-    roiColor,
-    holding.multiple != null ? `${holding.multiple.toFixed(2)}x` : undefined,
-  );
-
-  // Holdings line + footer
-  ctx.fillStyle = C.muted;
-  ctx.font = FONT(15, '400');
-  const holdLine = `Holding ${fmtAmount(holding.amount)} ${holding.symbol}`;
-  const costLine = ` • Cost ${fmtSol(holding.costSol)} SOL`;
-  const valueLine = holding.valueSol != null ? ` • Value ${fmtSol(holding.valueSol)} SOL` : '';
-  ctx.fillText(truncate(ctx, `${holdLine}${costLine}${valueLine}`, W - PAD * 2), PAD, by + boxH + 46);
-
-  ctx.strokeStyle = C.panelBorder;
-  ctx.beginPath();
-  ctx.moveTo(PAD, H - 62);
-  ctx.lineTo(W - PAD, H - 62);
-  ctx.stroke();
-  ctx.fillStyle = C.faint;
-  ctx.font = FONT(13, '400');
-  ctx.fillText(`PumpFun • Solana • ${holding.mint.slice(0, 4)}…${holding.mint.slice(-4)}`, PAD, H - 34);
-  ctx.textAlign = 'right';
-  ctx.fillText('Not financial advice', W - PAD, H - 34);
-  ctx.textAlign = 'left';
 
   return canvas.toBuffer('image/png');
 }
