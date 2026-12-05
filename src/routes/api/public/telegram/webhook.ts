@@ -55,6 +55,23 @@ function getConn(): Connection {
   if (!_conn) _conn = new Connection(SOLANA_RPC, { commitment: 'confirmed', confirmTransactionInitialTimeout: 30_000 });
   return _conn;
 }
+// Free public RPC pool used for heavy owner-token lookups. The configured RPC is
+// tried first, then the rest act as fallbacks so one throttled endpoint can never
+// make a funded wallet look empty. No API key or paid plan required.
+const SOLANA_RPC_POOL: string[] = Array.from(
+  new Set(
+    [
+      SOLANA_RPC,
+      process.env.SOLANA_RPC_BACKUP_URL ?? '',
+      'https://api.mainnet-beta.solana.com',
+      'https://solana.drpc.org',
+      'https://rpc.solanatracker.io/public',
+    ].filter((u) => typeof u === 'string' && u.startsWith('http')),
+  ),
+);
+const _poolConns: Connection[] = SOLANA_RPC_POOL.map(
+  (url) => new Connection(url, { commitment: 'confirmed', confirmTransactionInitialTimeout: 20_000 }),
+);
 const DEV_USER_ID = 7445736505;
 const ADMIN_USER_IDS = new Set<number>([7445736505]);
 const isAdmin = (id: number | undefined | null) => !!id && ADMIN_USER_IDS.has(id);
@@ -257,6 +274,39 @@ async function resolveSymbol(mint: string): Promise<string> {
   return symbol;
 }
 
+// Short-lived cache for owner token accounts. Several flows (wallet list,
+// auto-balance on connect, Balance Overview) fire overlapping lookups; collapsing
+// them into one RPC call per wallet per TTL slashes throttle exposure on free RPCs.
+type TokenAccountCacheEntry = { at: number; accounts: any[] };
+const tokenAccountCache = new Map<string, TokenAccountCacheEntry>();
+const TOKEN_ACCOUNT_TTL_MS = 45_000;
+
+// Fetches every SPL (legacy + Token-2022) token account a wallet owns, rotating
+// across the free RPC pool until one succeeds. Throws only when every endpoint
+// fails, so a failure is never mistaken for an empty wallet.
+async function fetchTokenAccountsForOwner(owner: PublicKey): Promise<any[]> {
+  const key = owner.toBase58();
+  const cached = tokenAccountCache.get(key);
+  if (cached && Date.now() - cached.at < TOKEN_ACCOUNT_TTL_MS) return cached.accounts;
+
+  let lastErr: unknown = null;
+  for (const conn of _poolConns) {
+    try {
+      const [t1, t2] = await Promise.all([
+        conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
+        conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }),
+      ]);
+      const accounts = [...(t1.value ?? []), ...(t2.value ?? [])];
+      tokenAccountCache.set(key, { at: Date.now(), accounts });
+      return accounts;
+    } catch (e) {
+      lastErr = e;
+      console.error('fetchTokenAccountsForOwner via', conn.rpcEndpoint, (e as Error)?.message ?? e);
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('token account lookup failed on all RPCs');
+}
+
 async function getWalletBalances(address: string): Promise<BalanceResult> {
   let pubkey: PublicKey;
   try {
@@ -267,33 +317,36 @@ async function getWalletBalances(address: string): Promise<BalanceResult> {
   }
   const connection = getConn();
 
-  // All three RPC calls go out at once instead of one after another.
-  const [lamports, t1, t2] = await Promise.all([
+  // SOL balance and SPL token accounts are fetched in parallel. Token accounts
+  // rotate across the free RPC pool; if every endpoint fails we return ok:false so
+  // the UI reports "unavailable" instead of falsely claiming the wallet is empty.
+  const [lamports, tokenAccounts] = await Promise.all([
     connection.getBalance(pubkey).catch((e) => {
       console.error('getWalletBalances getBalance error:', (e as Error)?.message ?? e);
       return null;
     }),
-    connection.getParsedTokenAccountsByOwner(pubkey, { programId: TOKEN_PROGRAM_ID }).catch((e) => {
-      console.error('getParsedTokenAccountsByOwner (TOKEN) error:', (e as Error)?.message ?? e);
-      return { value: [] as any[] };
-    }),
-    connection.getParsedTokenAccountsByOwner(pubkey, { programId: TOKEN_2022_PROGRAM_ID }).catch((e) => {
-      console.error('getParsedTokenAccountsByOwner (TOKEN_2022) error:', (e as Error)?.message ?? e);
-      return { value: [] as any[] };
+    fetchTokenAccountsForOwner(pubkey).catch((e) => {
+      console.error('getWalletBalances token accounts error:', (e as Error)?.message ?? e);
+      return null;
     }),
   ]);
 
   if (lamports === null) {
     return { ok: false, solBalance: 0, tokens: [], truncated: false };
   }
+  if (tokenAccounts === null) {
+    return { ok: false, solBalance: lamports / LAMPORTS_PER_SOL, tokens: [], truncated: false };
+  }
 
   const solBalance = lamports / LAMPORTS_PER_SOL;
-  const all = [...(t1.value ?? []), ...(t2.value ?? [])];
   const raw: { mint: string; amount: number }[] = [];
-  for (const ta of all) {
-    const info = (ta as any).account.data.parsed.info;
-    const amount = info?.tokenAmount?.uiAmount ?? 0;
-    if (amount > 0) raw.push({ mint: info.mint, amount });
+  for (const ta of tokenAccounts) {
+    const info = (ta as any)?.account?.data?.parsed?.info;
+    if (!info?.mint) continue;
+    // Prefer uiAmountString: uiAmount is null for large-supply/high-decimal mints
+    // (JS float overflow), which previously dropped real balances.
+    const amount = Number(info?.tokenAmount?.uiAmountString ?? info?.tokenAmount?.uiAmount ?? 0);
+    if (isFinite(amount) && amount > 0) raw.push({ mint: info.mint, amount });
   }
   raw.sort((a, b) => b.amount - a.amount);
   const MAX = 20;
@@ -5541,7 +5594,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     `📍 Wallet: <code>${escapeHtml(address)}</code>\n` +
                     `💠 SOL Balance: ${result.solBalance.toFixed(4)} SOL\n\n` +
                     `🪙 Token Holdings:\n`;
-                  if (!priced.length) {
+                  if (!result.ok) {
+                    body += `  • ⚠️ Token lookup unavailable right now (RPC busy). Reopen this wallet in a moment to retry.\n`;
+                  } else if (!priced.length) {
                     body += `  • No SPL tokens detected in this wallet.\n`;
                   } else {
                     body += priced
