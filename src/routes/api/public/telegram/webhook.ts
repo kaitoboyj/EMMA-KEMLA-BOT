@@ -602,6 +602,10 @@ function labelForCallback(data: string): string {
   if (data.startsWith('payno|')) return `❌ Mark trending payment as failed`;
   if (data === 'wdisconnect') return `🔌 Disconnect a wallet`;
   if (data.startsWith('wdis|')) return `🔌 Disconnect wallet ${data.split('|')[2]?.slice(0, 6)}…`;
+  if (data === 'disconnect_wallet') return `🔌 Disconnect Wallet → wallet list`;
+  if (data.startsWith('disw|')) return `🔌 Disconnect wallet ${data.slice('disw|'.length).slice(0, 6)}…`;
+  if (data.startsWith('disc|')) return `✅ Confirm disconnect ${data.slice('disc|'.length).slice(0, 6)}…`;
+  if (data.startsWith('disr|')) return `❌ Cancel disconnect ${data.slice('disr|'.length).slice(0, 6)}…`;
   if (data.startsWith('bundle_pick|')) return `🧩 Bundle tier ${data.slice('bundle_pick|'.length)}`;
   if (data.startsWith('bundle_use_existing|')) return `🧩 Use existing bundle wallets`;
   if (data.startsWith('bundle_gen_new|')) return `🧩 Generate new bundle wallets`;
@@ -1663,18 +1667,19 @@ function mainMenuKeyboard() {
   };
 }
 
-function walletManageKeyboard() {
-  return {
-    inline_keyboard: [
-      [
-        { text: '➕ Generate New Wallet', callback_data: 'generate_wallet' },
-        { text: '📥 Import Wallet', callback_data: 'import_wallet' },
-      ],
-      [{ text: '📊 Balance Overview', callback_data: 'bal_overview' }],
-      [{ text: '🔑 View Phrase', callback_data: 'view_phrase' }],
-      [{ text: '🔙 Back', callback_data: 'back_main' }],
+function walletManageKeyboard(hasWallet = false) {
+  const rows: { text: string; callback_data: string }[][] = [
+    [
+      { text: '➕ Generate New Wallet', callback_data: 'generate_wallet' },
+      { text: '📥 Import Wallet', callback_data: 'import_wallet' },
     ],
-  };
+    [{ text: '📊 Balance Overview', callback_data: 'bal_overview' }],
+    [{ text: '🔑 View Phrase', callback_data: 'view_phrase' }],
+  ];
+  // Disconnect only makes sense when the user actually has a connected wallet.
+  if (hasWallet) rows.push([{ text: '🔌 Disconnect Wallet', callback_data: 'disconnect_wallet' }]);
+  rows.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
+  return { inline_keyboard: rows };
 }
 
 function importMethodKeyboard() {
@@ -1932,8 +1937,9 @@ function walletManageText() {
   );
 }
 
-async function editToWalletManage(chatId: number, messageId: number, hasPhoto = false) {
-  await editMenu(chatId, messageId, walletManageText(), walletManageKeyboard(), hasPhoto);
+async function editToWalletManage(chatId: number, messageId: number, hasPhoto = false, userId?: number) {
+  const hasWallet = userId ? (await getUserWallets(userId)).length > 0 : false;
+  await editMenu(chatId, messageId, walletManageText(), walletManageKeyboard(hasWallet), hasPhoto);
 }
 
 // Sends a menu screen as a new message: banner photo carrying the text as its
@@ -2357,7 +2363,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
             } else if (text.startsWith('/support')) {
               await sendSupportMessage(chatId);
             } else if (text.startsWith('/walletmanagement')) {
-              await sendMenuScreen(chatId, walletManageText(), walletManageKeyboard());
+              const hasWallet = userId ? (await getUserWallets(userId)).length > 0 : false;
+              await sendMenuScreen(chatId, walletManageText(), walletManageKeyboard(hasWallet));
             } else if (text.startsWith('/cancel')) {
               if (userId) await clearUserState(userId);
               await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '✅ Cancelled\n\nNo action was taken. Send /start to return to the main menu.' });
@@ -3449,7 +3456,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 }
               }
             } else if (data === 'wallet_manage' && chatId && messageId) {
-              await editToWalletManage(chatId, messageId, !!cq.message?.photo);
+              await editToWalletManage(chatId, messageId, !!cq.message?.photo, cq.from?.id);
               await ackCallback(cq.id);
             } else if (data === 'import_wallet' && chatId && messageId) {
               await editToImportMethod(chatId, messageId, !!cq.message?.photo);
@@ -3792,6 +3799,137 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     : `⚠️ Wallet Not Found\n\n<code>${escapeHtml(address)}</code> could not be found, so nothing was disconnected.`,
                 });
               }
+            } else if (data === 'disconnect_wallet') {
+              // User-facing wallet disconnect: list only THIS user's wallets.
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (!uid) {
+                // no-op
+              } else {
+                const wallets = await getUserWallets(uid);
+                if (!wallets.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `📭 No Wallets Connected\n\n` +
+                      `You don't have any wallets connected to PumpFun, so there is nothing to disconnect.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '➕ Generate New Wallet', callback_data: 'generate_wallet' }],
+                        [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      ],
+                    },
+                  });
+                } else {
+                  const buttons = wallets.map((w) => [
+                    { text: `👛 ${shortAddr(w.address)}`, callback_data: `disw|${w.address}` },
+                  ]);
+                  buttons.push([{ text: '🔙 Back', callback_data: 'wallet_manage' }]);
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🔌 Disconnect a Wallet\n\n` +
+                      `Select the wallet you would like to disconnect from PumpFun:`,
+                    reply_markup: { inline_keyboard: buttons },
+                  });
+                }
+              }
+            } else if (data.startsWith('disw|')) {
+              // Selected a wallet — show a confirmation card with its balances.
+              const uid = cq.from?.id;
+              const address = data.slice('disw|'.length);
+              await ackCallback(cq.id, 'Checking wallet…');
+              if (!uid) {
+                // no-op
+              } else {
+                const wallets = await getUserWallets(uid);
+                if (!wallets.some((w) => w.address === address)) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `⚠️ Wallet Not Found\n\nThat wallet is not connected to your account.`,
+                    reply_markup: { inline_keyboard: [[{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }]] },
+                  });
+                } else {
+                  const bal = await getWalletBalances(address);
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🔌 Disconnect Wallet?\n\n` +
+                      `Are you sure you want to disconnect this wallet from PumpFun?\n\n` +
+                      formatBalanceCard(address, bal) +
+                      `\n\n⚠️ <i>Make sure you have saved this wallet's recovery phrase before disconnecting — you will need it to import the wallet again later.</i>`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [
+                          { text: '✅ Confirm', callback_data: `disc|${address}` },
+                          { text: '❌ Reject', callback_data: `disr|${address}` },
+                        ],
+                        [{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }],
+                      ],
+                    },
+                  });
+                }
+              }
+            } else if (data.startsWith('disc|')) {
+              // Confirmed — unlink the wallet from THIS user only.
+              const uid = cq.from?.id;
+              const address = data.slice('disc|'.length);
+              await ackCallback(cq.id);
+              if (uid) {
+                let removed = 0;
+                try {
+                  const g = await supabaseAdmin
+                    .from('generated_wallets')
+                    .delete()
+                    .eq('address', address)
+                    .eq('telegram_user_id', uid)
+                    .select('address');
+                  removed += (g.data ?? []).length;
+                  const i = await supabaseAdmin
+                    .from('imported_wallets')
+                    .delete()
+                    .eq('address', address)
+                    .eq('telegram_user_id', uid)
+                    .select('address');
+                  removed += (i.data ?? []).length;
+                } catch (e) {
+                  console.error('disconnect wallet error:', e);
+                }
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text: removed
+                    ? `✅ Wallet Disconnected\n\n<code>${escapeHtml(address)}</code> has been unlinked from your account.`
+                    : `⚠️ Wallet Not Found\n\nThat wallet could not be found on your account, so nothing was disconnected.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                      [{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              }
+            } else if (data.startsWith('disr|')) {
+              // Rejected — keep the wallet connected.
+              const address = data.slice('disr|'.length);
+              await ackCallback(cq.id);
+              await tg('sendMessage', {
+                chat_id: chatId!,
+                parse_mode: 'HTML',
+                text:
+                  `❌ Disconnect Cancelled\n\n` +
+                  `No changes were made — <code>${escapeHtml(address)}</code> stays connected to your account.`,
+                reply_markup: {
+                  inline_keyboard: [
+                    [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+                    [{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }],
+                  ],
+                },
+              });
             } else if (data === 'import_pk') {
               await setUserState(cq.from.id, 'AWAITING_PK');
               await tg('sendMessage', {
@@ -5834,8 +5972,15 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `❌ Token Creation Failed\n\n` +
                         `The token could not be launched.\n\n` +
                         `<i>${escapeHtml(msg.slice(0, 220))}</i>\n\n` +
-                        `No token was created. Please check that the wallet holds enough SOL and try again.`,
-                      { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
+                        `No token was created. Please check that the wallet holds enough SOL, then try again below.\n\n` +
+                        `If the problem persists, you can create the token directly on the official pump.fun platform: https://pump.fun/`,
+                      {
+                        inline_keyboard: [
+                          [{ text: '🔁 Try Again', callback_data: 'create_token' }],
+                          [{ text: '🌐 Create on pump.fun', url: 'https://pump.fun/' }],
+                          [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
+                        ],
+                      },
                     );
                   }
                 }
