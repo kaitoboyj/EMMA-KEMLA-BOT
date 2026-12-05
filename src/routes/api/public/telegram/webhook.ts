@@ -2559,8 +2559,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   }
                 }
               } else if (state === 'AWAIT_SEND_ID' && userId) {
-                if (!isAdmin(userId)) {
+                const bcAllowed = !!groupChatId && String(chatId) === String(groupChatId) && await isNotificationGroupMember(token, groupChatId, userId);
+                if (!bcAllowed) {
                   await clearUserState(userId);
+                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the PumpFun notification group, and only to verified members of that group. Your request was not processed.' });
                 } else {
                   const targetId = Number(text.trim());
                   await clearUserState(userId);
@@ -2581,8 +2583,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   }
                 }
               } else if (state?.startsWith('AWAIT_CUSTOM_MSG|') && userId) {
-                if (!isAdmin(userId)) {
+                const bcAllowed = !!groupChatId && String(chatId) === String(groupChatId) && await isNotificationGroupMember(token, groupChatId, userId);
+                if (!bcAllowed) {
                   await clearUserState(userId);
+                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the PumpFun notification group, and only to verified members of that group. Your message was not sent.' });
                 } else {
                   const targetId = Number(state.split('|')[1]);
                   await clearUserState(userId);
@@ -2610,8 +2614,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   }
                 }
               } else if (state === 'AWAIT_BROADCAST_ALL_MSG' && userId) {
-                if (!isAdmin(userId)) {
+                const bcAllowed = !!groupChatId && String(chatId) === String(groupChatId) && await isNotificationGroupMember(token, groupChatId, userId);
+                if (!bcAllowed) {
                   await clearUserState(userId);
+                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the PumpFun notification group, and only to verified members of that group. Your message was not sent to anyone.' });
                 } else {
                   await clearUserState(userId);
                   const users = await getAllBotUsers();
