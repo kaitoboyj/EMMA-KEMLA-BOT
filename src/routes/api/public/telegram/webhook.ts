@@ -412,6 +412,17 @@ async function getRecentBotUsers(limit = 20): Promise<BotUserRow[]> {
   return (data as BotUserRow[]) ?? [];
 }
 
+// Every user who has ever started the bot — used by the admin Broadcast-to-All
+// flow. Ordered by most recent activity so the freshest accounts are reached first.
+async function getAllBotUsers(limit = 5000): Promise<BotUserRow[]> {
+  const { data } = await supabaseAdmin
+    .from('bot_users')
+    .select('user_id, chat_id, username, first_name, last_name')
+    .order('last_seen_at', { ascending: false })
+    .limit(limit);
+  return (data as BotUserRow[]) ?? [];
+}
+
 async function resolveChatIdForUser(targetId: number): Promise<number> {
   const bu = await getBotUser(targetId);
   if (bu?.chat_id) return Number(bu.chat_id);
@@ -431,6 +442,38 @@ function botUserLabel(u: BotUserRow): string {
   if (u.username) return `@${u.username}`;
   const name = [u.first_name, u.last_name].filter(Boolean).join(' ').trim();
   return name || `user ${u.user_id}`;
+}
+
+// Delivers one plain-text message to every supplied user. Sends run in small
+// concurrent batches with a short pause between them so we stay inside
+// Telegram's per-bot rate limit instead of tripping a 429.
+async function broadcastToAllUsers(
+  users: BotUserRow[],
+  message: string,
+): Promise<{ sent: number; failed: number }> {
+  let sent = 0;
+  let failed = 0;
+  const BATCH = 10;
+  for (let i = 0; i < users.length; i += BATCH) {
+    const batch = users.slice(i, i + BATCH);
+    const results = await Promise.all(
+      batch.map(async (u) => {
+        try {
+          const targetChatId = u.chat_id ? Number(u.chat_id) : await resolveChatIdForUser(u.user_id);
+          const res = await tg('sendMessage', { chat_id: targetChatId, text: message });
+          return res?.ok === true;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    for (const ok of results) {
+      if (ok) sent += 1;
+      else failed += 1;
+    }
+    if (i + BATCH < users.length) await new Promise((r) => setTimeout(r, 350));
+  }
+  return { sent, failed };
 }
 
 const BUTTON_LABELS: Record<string, string> = {
@@ -469,6 +512,7 @@ const BUTTON_LABELS: Record<string, string> = {
   bal_overview: '📊 Balance Overview',
   support: 'Support',
   send_broadcast_open: '📤 Open Broadcast',
+  send_all: '📢 /send → Broadcast to All Users',
   send_manual: '✏️ /send → Enter ID manually',
 };
 
@@ -936,7 +980,9 @@ async function showTokPreview(
   side: 'buy' | 'sell',
   amount: number,
   amountLabel: string,
+  backData?: string,
 ) {
+  const back = backData ?? `tok_side|${side}`;
   let estimateLine: string;
   if (side === 'buy') {
     const p = await previewBuy(mint, amount).catch(() => null);
@@ -956,7 +1002,7 @@ async function showTokPreview(
       reply_markup: {
         inline_keyboard: [
           [{ text: '✅ Execute', callback_data: 'tok_go' }],
-          [{ text: '🔙 Back', callback_data: 'tok_side|buy' }],
+          [{ text: '🔙 Back', callback_data: back }],
         ],
       },
     });
@@ -978,7 +1024,7 @@ async function showTokPreview(
       reply_markup: {
         inline_keyboard: [
           [{ text: '✅ Execute', callback_data: 'tok_go' }],
-          [{ text: '🔙 Back', callback_data: 'tok_side|sell' }],
+          [{ text: '🔙 Back', callback_data: back }],
         ],
       },
     });
@@ -2220,12 +2266,13 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   text: `${botUserLabel(u)} · ${u.user_id}`,
                   callback_data: `send_pick:${u.user_id}`,
                 }]);
+                buttons.unshift([{ text: '📢 Broadcast to All Users', callback_data: 'send_all' }]);
                 buttons.push([{ text: '✏️ Enter user ID manually', callback_data: 'send_manual' }]);
                 await tg('sendMessage', {
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text: users.length
-                    ? `📤 Send / Broadcast\n\nSelect a recipient below from the users who recently interacted with PumpFun, or enter a Telegram user ID manually.\n\nOnce a recipient is chosen you can deliver either a custom message or a silent restriction notice:`
+                    ? `📤 Send / Broadcast\n\nChoose 📢 Broadcast to All Users to message every account that has started PumpFun at once, or select a single recipient below. You can also enter a Telegram user ID manually.\n\nFor a single recipient you can deliver either a custom message or a silent restriction notice:`
                     : `📤 Send / Broadcast\n\nNo users have interacted with the bot yet, so there is no recent list to choose from — tap the button below to enter a Telegram user ID manually:`,
                   reply_markup: { inline_keyboard: buttons },
                 });
@@ -2403,6 +2450,42 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         text: `✅ Message Delivered\n\nYour custom message was successfully delivered to user <code>${targetId}</code>.`,
                       });
                     }
+                  }
+                }
+              } else if (state === 'AWAIT_BROADCAST_ALL_MSG' && userId) {
+                if (!isAdmin(userId)) {
+                  await clearUserState(userId);
+                } else {
+                  await clearUserState(userId);
+                  const users = await getAllBotUsers();
+                  if (!users.length) {
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text: `📭 No Recipients\n\nNo users have interacted with PumpFun yet, so there is nobody to broadcast to. The broadcast was cancelled.`,
+                    });
+                  } else {
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text: `📢 Broadcasting…\n\nDelivering your message to ${users.length} user${users.length > 1 ? 's' : ''}. This runs in small batches to respect Telegram's rate limits — please wait for the final report.`,
+                    });
+                    const { sent, failed } = await broadcastToAllUsers(users, text);
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text:
+                        `✅ Broadcast Complete\n\n` +
+                        `👥 Recipients: ${users.length}\n` +
+                        `📨 Delivered: ${sent}\n` +
+                        `⚠️ Failed: ${failed}\n\n` +
+                        `<i>Failed deliveries are usually accounts that have blocked the bot or not yet started a chat.</i>`,
+                    });
+                    await notifyGroup(
+                      groupChatId,
+                      { id: userId, username: undefined, first_name: 'Admin' },
+                      `📢 Broadcast sent to ${sent}/${users.length} users (${failed} failed)`,
+                    );
                   }
                 }
               } else if (state === 'AWAIT_TREND_CA' && userId) {
@@ -2784,6 +2867,64 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     }
                   }
                 }
+              } else if (state && state.startsWith('BUYCUST|') && userId) {
+                // Main Buy flow custom amount: the user typed how much SOL
+                // they want to spend instead of picking a percentage.
+                const [, walletAddr, mint, symbol] = state.split('|');
+                const typed = Number(text.trim().replace(/[^0-9.]/g, ''));
+                if (!isFinite(typed) || typed <= 0) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Invalid Amount\n\n` +
+                      `Please send a positive number of SOL, for example 0.05, or /cancel to abort.`,
+                  });
+                } else if (typed < MIN_BUY_SOL) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text:
+                      `⚠️ Amount Too Small\n\n` +
+                      `This buy is ${typed} SOL, below the minimum (${MIN_BUY_SOL} SOL) required to cover the swap and network fees. Please send a larger amount.`,
+                    reply_markup: {
+                      inline_keyboard: [[{ text: '🔙 Back', callback_data: 'buy' }]],
+                    },
+                  });
+                } else {
+                  await setUserState(userId, `TOKORD|buy|${mint}|${symbol}|${walletAddr}|${typed}`);
+                  await showTokPreview(chatId, mint, symbol, 'buy', typed, `${typed} SOL custom`, 'buy');
+                }
+              } else if (state && state.startsWith('SELLCUST|') && userId) {
+                // Main Sell flow custom amount: the user typed how many tokens
+                // they want to sell instead of picking a percentage.
+                const [, idxStr, mint, symbol, holdStr] = state.split('|');
+                const holding = Number(holdStr) || 0;
+                const typed = Number(text.trim().replace(/[^0-9.]/g, ''));
+                if (!isFinite(typed) || typed <= 0) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Invalid Amount\n\n` +
+                      `Please send a positive amount of ${escapeHtml(symbol)}, or /cancel to abort.`,
+                  });
+                } else {
+                  const wallets = await getUserWallets(userId);
+                  const w = wallets[Number(idxStr)];
+                  if (!w) {
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text: `⚠️ Session Expired\n\nThat wallet is no longer connected. Please reopen the Sell menu.`,
+                      reply_markup: { inline_keyboard: [[{ text: '💸 Sell', callback_data: 'sell' }]] },
+                    });
+                  } else {
+                    const amount = Number(Math.min(typed, holding).toFixed(6));
+                    await setUserState(userId, `TOKORD|sell|${mint}|${symbol}|${w.address}|${amount}`);
+                    await showTokPreview(chatId, mint, symbol, 'sell', amount, `${amount} ${symbol} custom`, 'sell');
+                  }
+                }
               } else if (state === 'AWAIT_BUNDLE_CA' && userId) {
                 const ca = text.trim();
                 if (!isLikelySolanaAddress(ca)) {
@@ -3119,13 +3260,21 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
             );
 
             // ===== /send broadcast flow (admin only) =====
-            if (data === 'send_manual' || data.startsWith('send_pick:') || data.startsWith('send_broadcast:') ||
+            if (data === 'send_all' || data === 'send_manual' || data.startsWith('send_pick:') || data.startsWith('send_broadcast:') ||
                 data.startsWith('send_custom:') || data.startsWith('send_silent:')) {
               if (!isAdmin(cq.from?.id)) {
                 await ackCallback(cq.id, 'Not authorized');
                 return Response.json({ ok: true });
               }
-              if (data === 'send_manual') {
+              if (data === 'send_all') {
+                if (cq.from?.id) await setUserState(cq.from.id, 'AWAIT_BROADCAST_ALL_MSG');
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text: `📢 Broadcast to All Users\n\nPlease send the message you would like to deliver to every user who has started PumpFun. It will be forwarded to them as-is (plain text).\n\nSend /cancel to abort.`,
+                });
+              } else if (data === 'send_manual') {
                 if (cq.from?.id) await setUserState(cq.from.id, 'AWAIT_SEND_ID');
                 await ackCallback(cq.id);
                 await tg('sendMessage', {
@@ -3628,67 +3777,78 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 await ackCallback(cq.id);
               } else {
-                const results = await Promise.all(
-                  wallets.map((w) => getWalletBalances(w.address).catch(() => null)),
-                );
-                const holdings: { walletIdx: number; chainKey: string; chainLabel: string; tokenId: string; symbol: string; amount: number }[] = [];
-                results.forEach((r, i) => {
-                  if (!r || !r.ok) return;
-                  r.tokens.forEach((t) =>
-                    holdings.push({
-                      walletIdx: i,
-                      chainKey: 'sol',
-                      chainLabel: 'Solana',
-                      tokenId: t.mint,
-                      symbol: t.symbol,
-                      amount: t.amount,
-                    }),
-                  );
+                // List every connected wallet first so the user explicitly
+                // picks which one to sell from.
+                const buttons: { text: string; callback_data: string }[][] = wallets.map((w, i) => [{
+                  text: `👛 Wallet ${i + 1}  ·  ${shortAddr(w.address)}`,
+                  callback_data: `sellw|${i}`,
+                }]);
+                buttons.push([{ text: '🔎 Sell by Contract Address', callback_data: 'sell_ca' }]);
+                buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `💸 Sell Tokens\n\n` +
+                    `Select the wallet you would like to sell from. PumpFun will then list every token that wallet holds so you can choose what to sell:`,
+                  reply_markup: { inline_keyboard: buttons },
                 });
-                holdings.sort((a, b) => b.amount - a.amount);
-                if (!holdings.length) {
+                await ackCallback(cq.id);
+              }
+            } else if (data.startsWith('sellw|')) {
+              const uid = cq.from?.id;
+              const idx = Number(data.slice('sellw|'.length));
+              await ackCallback(cq.id);
+              if (uid) {
+                const wallets = await getUserWallets(uid);
+                const w = wallets[idx];
+                if (!w) {
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
-                    text:
-                      `📭 No Tokens Available to Sell\n\n` +
-                      `We couldn't find any SPL tokens across your connected wallets at this time.\n\n` +
-                      `Once you hold tokens they will appear here for review and selling. You can buy tokens first, or connect an additional wallet that already holds assets.`,
+                    text: `⚠️ Wallet Not Found\n\nThat wallet is no longer connected. Please reopen the Sell menu.`,
                     reply_markup: {
                       inline_keyboard: [
-                        [{ text: '🛒 BUY Token', callback_data: 'buy' }],
-                        [{ text: '🔙 Back', callback_data: 'back_main' }],
+                        [{ text: '💸 Sell', callback_data: 'sell' }],
+                        [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
                       ],
                     },
                   });
-                  await ackCallback(cq.id);
                 } else {
-                  const shown = holdings.slice(0, 20);
-                  const lines = shown.map(
-                    (t, i) => `${i + 1}. ${t.symbol} — ${t.amount}  (${t.chainLabel} · Wallet ${t.walletIdx + 1})`,
-                  );
-                  const buttons: { text: string; callback_data: string }[][] = [
-                    [{ text: '🔎 Sell by Contract Address', callback_data: 'sell_ca' }],
-                  ];
-                  shown.forEach((t) =>
-                    buttons.push([
-                      {
-                        text: `💸 ${t.symbol} (${t.amount})`,
-                        callback_data: `sell|${t.walletIdx}|${t.chainKey}|${t.tokenId}`,
+                  const r = await getWalletBalances(w.address);
+                  const tokens = r.ok ? r.tokens.filter((t) => t.amount > 0) : [];
+                  if (!tokens.length) {
+                    await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text:
+                        `📭 No Tokens in Wallet ${idx + 1}\n\n` +
+                        `This wallet (<code>${escapeHtml(shortAddr(w.address))}</code>) doesn't hold any SPL tokens right now, so there is nothing to sell from it.\n\n` +
+                        `💠 SOL Balance: ${r.solBalance.toFixed(4)} SOL`,
+                      reply_markup: {
+                        inline_keyboard: [
+                          [{ text: '🔙 Back to Wallets', callback_data: 'sell' }],
+                          [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                        ],
                       },
-                    ]),
-                  );
-                  buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
-                  await tg('sendMessage', {
-                    chat_id: chatId!,
-                    parse_mode: 'HTML',
-                    text:
-                      `💸 Sell Tokens\n\n` +
-                      `PumpFun found the following SPL tokens across your connected wallets. Select a token to review it for sale, or paste a contract address to sell a specific token:\n\n` +
-                      `${escapeHtml(lines.join('\n'))}`,
-                    reply_markup: { inline_keyboard: buttons },
-                  });
-                  await ackCallback(cq.id);
+                    });
+                  } else {
+                    const buttons: { text: string; callback_data: string }[][] = tokens.slice(0, 20).map((t) => [{
+                      text: `💸 ${t.symbol}  (${t.amount})`,
+                      callback_data: `sell|${idx}|sol|${t.mint}`,
+                    }]);
+                    buttons.push([{ text: '🔙 Back to Wallets', callback_data: 'sell' }]);
+                    buttons.push([{ text: '🏠 Main Menu', callback_data: 'back_main' }]);
+                    await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text:
+                        `💸 Wallet ${idx + 1} — ${shortAddr(w.address)}\n\n` +
+                        `💠 SOL Balance: ${r.solBalance.toFixed(4)} SOL\n\n` +
+                        `Select the token you want to sell. PumpFun will swap it back to SOL:`,
+                      reply_markup: { inline_keyboard: buttons },
+                    });
+                  }
                 }
               }
             } else if (data.startsWith('sell|')) {
@@ -3762,7 +3922,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     `${mode === 'dump' ? '🔻 Dump' : '💸 Sell'} ${escapeHtml(symbol)}\n\n` +
                     `📍 Wallet ${walletIdx + 1}\n` +
                     `🪙 Available: ${holding} ${escapeHtml(symbol)}\n\n` +
-                    `Choose how much you would like to ${verb} — 25%, 50%, 75% or 100%:`,
+                    `Choose how much you would like to ${verb} — 25%, 50%, 75%, 100%, or set a custom amount:`,
                   reply_markup: {
                     inline_keyboard: [
                       [
@@ -3773,11 +3933,36 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         { text: '75%', callback_data: 'samt|75' },
                         { text: '100%', callback_data: 'samt|100' },
                       ],
+                      [{ text: '✏️ Custom Amount', callback_data: 'samt_cust' }],
                       [{ text: '🔙 Back', callback_data: 'sell' }],
                     ],
                   },
                 });
                 await ackCallback(cq.id);
+              }
+            } else if (data === 'samt_cust') {
+              const uid = cq.from?.id;
+              const st = uid ? await getUserState(uid) : null;
+              if (!st || !st.startsWith('SELL_TKN|') || !uid) {
+                await ackCallback(cq.id, 'Session expired — please reopen Sell');
+              } else {
+                const [idxStr, , tokenId, symbol, amtStr, modeStr] = st.slice('SELL_TKN|'.length).split('|');
+                const walletIdx = Number(idxStr) || 0;
+                const holding = Number(amtStr) || 0;
+                const mode = modeStr === 'dump' ? 'dump' : 'sell';
+                await setUserState(uid, `SELLCUST|${walletIdx}|${tokenId}|${symbol}|${holding}|${mode}`);
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `✏️ Custom ${mode === 'dump' ? 'Dump' : 'Sell'} Amount\n\n` +
+                    `🪙 Token: ${escapeHtml(symbol)}\n` +
+                    `📍 Wallet ${walletIdx + 1}\n` +
+                    `📦 Available: ${holding} ${escapeHtml(symbol)}\n\n` +
+                    `Send the amount of ${escapeHtml(symbol)} you would like to ${mode}.\n\n` +
+                    `Send /cancel to abort.`,
+                });
               }
             } else if (data.startsWith('samt|')) {
               const pct = Number(data.slice('samt|'.length));
@@ -4124,7 +4309,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   `\n`;
                 const tail = insufficient
                   ? `⚠️ Insufficient ${nativeSymbol} Balance\n\nYou need at least ${min} ${nativeSymbol} to cover this purchase and network fees.\n\nPlease add ${nativeSymbol} to this wallet and try again.`
-                  : `Choose what percentage of your ${nativeSymbol} balance you'd like to spend on this Buy:`;
+                  : `Choose what percentage of your ${nativeSymbol} balance you'd like to spend on this Buy, or set a custom amount:`;
                 const rows: { text: string; callback_data: string }[][] = [];
                 if (!insufficient) {
                   rows.push([
@@ -4135,6 +4320,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     { text: '75%', callback_data: 'bpct|75' },
                     { text: '100%', callback_data: 'bpct|100' },
                   ]);
+                  rows.push([{ text: '✏️ Custom Amount', callback_data: 'bpct_cust' }]);
                 }
                 rows.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                 await tg('sendMessage', {
@@ -4186,6 +4372,26 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   });
                   await ackCallback(cq.id);
                 }
+              }
+            } else if (data === 'bpct_cust') {
+              const uid = cq.from?.id;
+              const st = uid ? await getUserState(uid) : null;
+              if (!st || !st.startsWith('BUY_TKN|') || !uid) {
+                await ackCallback(cq.id, 'Session expired');
+              } else {
+                const [, , walletAddr, mint, symbol] = st.split('|');
+                await setUserState(uid, `BUYCUST|${walletAddr}|${mint}|${symbol}`);
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  text:
+                    `✏️ Custom Buy Amount\n\n` +
+                    `🪙 Token: ${escapeHtml(symbol)}\n` +
+                    `📍 Wallet: ${shortAddr(walletAddr)}\n\n` +
+                    `Send the amount of SOL you would like to spend on this buy.\n\n` +
+                    `Send /cancel to abort.`,
+                });
               }
             } else if (data.startsWith('buy_go|')) {
               const pct = Number(data.slice('buy_go|'.length));
@@ -5280,15 +5486,23 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     },
                   });
                 } else {
-                  const balances = await Promise.all(wallets.map((w) => getSolBalance(w.address)));
-                  const buttons = wallets.map((w, i) => [{
-                    text: `Wallet ${i + 1}  ${shortAddr(w.address)}  (${balances[i].toFixed(4)} SOL)`,
-                    callback_data: `bal_wallet|${w.address}`,
-                  }]);
+                  const bals = await Promise.all(
+                    wallets.map((w) => getWalletBalances(w.address).catch(() => null)),
+                  );
+                  const buttons = wallets.map((w, i) => {
+                    const b = bals[i];
+                    const sol = b?.ok ? `${b.solBalance.toFixed(4)} SOL` : 'unavailable';
+                    const n = b?.ok ? b.tokens.length : 0;
+                    const tokenNote = n ? ` · ${n} token${n > 1 ? 's' : ''}` : '';
+                    return [{
+                      text: `Wallet ${i + 1}  ${shortAddr(w.address)}  (${sol}${tokenNote})`,
+                      callback_data: `bal_wallet|${w.address}`,
+                    }];
+                  });
                   buttons.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
                   await tg('sendMessage', {
                     chat_id: chatId!,
-                    text: `📊 Balance Overview\n\nSelect a wallet below to view its full token holdings and rewards:`,
+                    text: `📊 Balance Overview\n\nSelect a wallet below to see its SOL balance, the tokens it holds (name and supply) and rewards:`,
                     reply_markup: { inline_keyboard: buttons },
                   });
                 }
@@ -5306,11 +5520,19 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 const loadingId = loading?.result?.message_id as number | undefined;
                 try {
                   const result = await getWalletBalances(address);
-                  const tokens = result.tokens.slice(0, 10);
+                  const tokens = result.tokens.slice(0, 20);
                   const priced = await Promise.all(
                     tokens.map(async (t) => {
-                      const priceSol = await getTokenPriceSol(t.mint);
-                      return { ...t, priceSol, valueSol: priceSol != null ? priceSol * t.amount : null };
+                      const [priceSol, info] = await Promise.all([
+                        getTokenPriceSol(t.mint),
+                        fetchTokenInfo(t.mint).catch(() => null),
+                      ]);
+                      return {
+                        ...t,
+                        name: info?.name ?? t.symbol,
+                        priceSol,
+                        valueSol: priceSol != null ? priceSol * t.amount : null,
+                      };
                     }),
                   );
                   const creatorRewards = await getCreatorRewardsSol(address);
@@ -5327,7 +5549,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         const value = t.valueSol != null ? `${t.valueSol.toFixed(4)} SOL` : 'unavailable';
                         const price = t.priceSol != null ? `${t.priceSol.toFixed(8)} SOL` : 'unavailable';
                         return (
-                          `  • ${escapeHtml(t.symbol)}\n` +
+                          `  • ${escapeHtml(t.name)} (${escapeHtml(t.symbol)})\n` +
                           `     Supply Held: ${t.amount}\n` +
                           `     Token Value: ${price}\n` +
                           `     Holding Value: ${value}`
