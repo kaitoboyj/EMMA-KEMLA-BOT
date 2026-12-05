@@ -57,6 +57,7 @@
     "date-fns": "^4.1.0",
     "ed25519-hd-key": "^2.0.0",
     "embla-carousel-react": "^8.6.0",
+    "gifenc": "^1.0.3",
     "input-otp": "^1.4.2",
     "lucide-react": "^0.575.0",
     "nitro": "3.0.260603-beta",

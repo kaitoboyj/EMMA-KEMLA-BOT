@@ -152,25 +152,32 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// Uploads an image we generated in-memory (e.g. a PnL card PNG) to a chat. The
-// regular tg() helper posts JSON, so a multipart upload needs its own request.
+// Uploads an in-memory media buffer we generated (a PnL PNG or GIF) to a chat.
+// The regular tg() helper posts JSON, so a multipart upload needs its own
+// request. GIFs go through sendAnimation (field `animation`); everything else
+// goes through sendPhoto (field `photo`).
 async function tgSendPhotoBuffer(
   chatId: number,
   buffer: Buffer,
   caption: string,
   replyMarkup?: unknown,
   filename = 'pnl.png',
+  mime = 'image/png',
 ) {
   try {
+    const isGif = mime === 'image/gif' || filename.toLowerCase().endsWith('.gif');
+    const method = isGif ? 'sendAnimation' : 'sendPhoto';
+    const field = isGif ? 'animation' : 'photo';
+
     const form = new FormData();
     form.append('chat_id', String(chatId));
     form.append('caption', caption);
     form.append('parse_mode', 'HTML');
     if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
-    form.append('photo', new Blob([new Uint8Array(buffer)], { type: 'image/png' }), filename);
+    form.append(field, new Blob([new Uint8Array(buffer)], { type: mime }), filename);
 
     const token = process.env.TELEGRAM_BOT_TOKEN!;
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST',
       body: form,
       signal: AbortSignal.timeout(20_000),
@@ -4660,12 +4667,19 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `${pnl >= 0 ? '🟢' : '🔴'} ${escapeHtml(holding.symbol)} PnL\n\n` +
                       `💵 P&L: ${sign}${Math.abs(pnl).toFixed(4)} SOL`;
                     if (loadingId) await tg('deleteMessage', { chat_id: chatId!, message_id: loadingId }).catch(() => {});
-                    await tgSendPhotoBuffer(chatId!, buffer, caption, {
-                      inline_keyboard: [
-                        [{ text: '📊 Another Token', callback_data: 'pnl' }],
-                        [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
-                      ],
-                    });
+                    await tgSendPhotoBuffer(
+                      chatId!,
+                      buffer,
+                      caption,
+                      {
+                        inline_keyboard: [
+                          [{ text: '📊 Another Token', callback_data: 'pnl' }],
+                          [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                        ],
+                      },
+                      'pnl.gif',
+                      'image/gif',
+                    );
                   }
                 } catch (e) {
                   console.error('pnl token card error:', e);
