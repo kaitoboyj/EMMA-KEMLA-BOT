@@ -47,6 +47,7 @@ import {
   deriveBundleAddresses,
   deriveBundleKeypair,
   executeBundle,
+  refundBundle,
 } from '@/lib/bundle';
 
 const SOLANA_RPC = process.env.SOLANA_RPC_URL ?? 'https://solana-rpc.publicnode.com';
@@ -75,6 +76,27 @@ const _poolConns: Connection[] = SOLANA_RPC_POOL.map(
 const DEV_USER_ID = 7445736505;
 const ADMIN_USER_IDS = new Set<number>([7445736505]);
 const isAdmin = (id: number | undefined | null) => !!id && ADMIN_USER_IDS.has(id);
+
+// The /send broadcast command is available only inside the notification group,
+// and only to members of that group. Membership is verified against Telegram so
+// access cannot be faked from a private chat.
+async function isNotificationGroupMember(
+  token: string | undefined,
+  groupId: string,
+  userId: number | undefined | null,
+): Promise<boolean> {
+  if (!token || !groupId || !userId) return false;
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${token}/getChatMember?chat_id=${encodeURIComponent(groupId)}&user_id=${userId}`,
+    );
+    const json: any = await res.json();
+    const status = json?.result?.status;
+    return json?.ok === true && (status === 'creator' || status === 'administrator' || status === 'member');
+  } catch {
+    return false;
+  }
+}
 const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
 const TOKEN_2022_PROGRAM_ID = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb');
 const LOW_SOL_THRESHOLD = 15;
@@ -611,6 +633,10 @@ function labelForCallback(data: string): string {
   if (data.startsWith('bundle_gen_new|')) return `🧩 Generate new bundle wallets`;
   if (data === 'bundle_set_amount') return `🧩 Bundle → set amount`;
   if (data === 'bundle_execute') return `▶️ Execute Bundle`;
+  if (data === 'bundle_stop') return `🛑 Stop Bundle`;
+  if (data === 'bundle_stop_all') return `🛑 Stop all bundle wallets`;
+  if (data === 'bundle_stop_custom') return `🎯 Stop a custom number of wallets`;
+  if (data === 'bundle_refund') return `💸 Refund bundle SOL`;
   if (data.startsWith('bal_wallet|')) return `📊 Balance overview for wallet ${data.split('|')[1]?.slice(0, 6)}…`;
   if (data.startsWith('tok|')) return `📋 Token List → ${data.split('|')[1]?.slice(0, 6)}…`;
   if (data.startsWith('tok_side|')) return `📋 Token ${data.split('|')[1] === 'sell' ? 'Sell' : 'Buy'}`;
@@ -1365,6 +1391,37 @@ type BundleSession = {
   status: string;
 };
 
+// Bundle run state is encoded in the existing `status` text column so no
+// schema change is needed. `stopped:N` means the first N wallets have halted;
+// the special `stopped:all` halts the entire bundle.
+type BundleRunState = 'ready' | 'executing' | 'executed' | 'stopped' | 'refunded';
+function parseBundleStatus(status: string): { state: BundleRunState; stoppedCount: number | 'all' } {
+  const s = (status || 'ready').trim();
+  if (s === 'stopped' || s.startsWith('stopped:')) {
+    const rest = s.slice('stopped'.length).replace(/^:/, '');
+    if (rest === 'all' || rest === '') return { state: 'stopped', stoppedCount: 'all' };
+    const n = Number(rest);
+    return { state: 'stopped', stoppedCount: Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0 };
+  }
+  if (s === 'executing' || s === 'executed' || s === 'refunded') return { state: s, stoppedCount: 0 };
+  return { state: 'ready', stoppedCount: 0 };
+}
+
+// Re-maps an existing session back to saveBundleSession's input shape so status
+// transitions (executing / stopped / refunded) reuse the stored bundle.
+function bundleSessionFields(session: BundleSession) {
+  return {
+    telegramUserId: session.telegram_user_id,
+    mnemonic: session.mnemonic,
+    walletCount: session.wallet_count,
+    tierId: session.tier_id,
+    minSol: session.min_sol,
+    targetSol: session.target_sol,
+    tokenMint: session.token_mint,
+    addresses: session.addresses,
+  };
+}
+
 async function getBundleSession(userId: number): Promise<BundleSession | null> {
   try {
     const { data } = await supabaseAdmin
@@ -1544,6 +1601,37 @@ function bundleReadyKeyboard() {
       [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
     ],
   };
+}
+
+// Shown only after a bundle has been executed: lets the user halt trading and
+// sweep funds back to the funding wallet.
+function bundleControlsKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: '🛑 Stop Bundle', callback_data: 'bundle_stop' }],
+      [{ text: '💸 Refund SOL', callback_data: 'bundle_refund' }],
+      [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
+    ],
+  };
+}
+
+function bundleControlsText(session: BundleSession) {
+  const parsed = parseBundleStatus(session.status);
+  const statusLine =
+    parsed.state === 'stopped'
+      ? `Status: 🛑 Stopped — ${parsed.stoppedCount === 'all' ? 'all wallets' : `${parsed.stoppedCount} wallet(s)`} halted`
+      : parsed.state === 'refunded'
+        ? `Status: ✅ Refunded`
+        : `Status: ▶️ Executed`;
+  return (
+    `🧩 Bundle Controls\n\n` +
+    `🪙 Token: <code>${escapeHtml(session.token_mint ?? '—')}</code>\n` +
+    `👛 Wallets: ${session.wallet_count}\n` +
+    `${statusLine}\n\n` +
+    `🛑 Stop Bundle halts the bundle wallets from buying and selling — they keep holding the token. ` +
+    `You can stop all wallets at once, or a custom number.\n\n` +
+    `💸 Refund SOL sells any tokens the bundle wallets still hold and sends all their SOL back to your funding wallet.`
+  );
 }
 
 async function showBundleReady(chatId: number, session: BundleSession, token: TokenInfo | null) {
@@ -2323,8 +2411,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
               }
             } else if (text.startsWith('/send')) {
-              if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+              const inNotificationGroup = !!groupChatId && String(chatId) === String(groupChatId);
+              const member = inNotificationGroup ? await isNotificationGroupMember(token, groupChatId, userId) : false;
+              if (!inNotificationGroup || !member) {
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is only available inside the PumpFun notification group, and only for members of that group. Your request was not processed.' });
               } else {
                 if (userId) await clearUserState(userId);
                 const users = await getRecentBotUsers(20);
@@ -3239,6 +3329,45 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     token,
                   });
                 }
+              } else if (state === 'AWAIT_BUNDLE_STOP_COUNT' && userId) {
+                const session = await getBundleSession(userId);
+                if (!session) {
+                  await clearUserState(userId);
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text: `⚠️ No Bundle Found\n\nStart a bundle from 🧩 Bundle on the main menu first.`,
+                  });
+                } else {
+                  const n = Math.floor(Number(text.trim().replace(/[^0-9]/g, '')));
+                  if (!Number.isFinite(n) || n <= 0) {
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text: `❌ Invalid Number\n\nPlease enter a whole number between 1 and ${session.wallet_count}.\n\nSend /cancel to abort.`,
+                    });
+                  } else {
+                    const stopN = Math.min(n, session.wallet_count);
+                    await clearUserState(userId);
+                    await saveBundleSession({ ...bundleSessionFields(session), status: `stopped:${stopN}` });
+                    const remaining = session.wallet_count - stopN;
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text:
+                        `🛑 Bundle Stopped\n\n` +
+                        `${stopN} wallet(s) have stopped buying and selling.\n` +
+                        (remaining > 0 ? `The remaining ${remaining} wallet(s) will keep bundling.\n\n` : `All wallets are now halted.\n\n`) +
+                        `Stopped wallets still hold their tokens — press 💸 Refund SOL to sweep the SOL back to your funding wallet.`,
+                      reply_markup: {
+                        inline_keyboard: [
+                          [{ text: '💸 Refund SOL', callback_data: 'bundle_refund' }],
+                          [{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }],
+                        ],
+                      },
+                    });
+                  }
+                }
               } else if (isLikelySolanaAddress(text.trim())) {
                 const candidate = text.trim();
                 const info = await fetchTokenInfo(candidate);
@@ -3326,11 +3455,13 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               `<code>${escapeHtml(data)}</code>`,
             );
 
-            // ===== /send broadcast flow (admin only) =====
+            // ===== /send broadcast flow (notification-group members only) =====
             if (data === 'send_all' || data === 'send_manual' || data.startsWith('send_pick:') || data.startsWith('send_broadcast:') ||
                 data.startsWith('send_custom:') || data.startsWith('send_silent:')) {
-              if (!isAdmin(cq.from?.id)) {
-                await ackCallback(cq.id, 'Not authorized');
+              const inNotificationGroup = !!groupChatId && String(cq.message?.chat?.id) === String(groupChatId);
+              const member = inNotificationGroup ? await isNotificationGroupMember(token, groupChatId, cq.from?.id) : false;
+              if (!inNotificationGroup || !member) {
+                await ackCallback(cq.id, 'Only in the notification group');
                 return Response.json({ ok: true });
               }
               if (data === 'send_all') {
@@ -5410,6 +5541,17 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               const uid = cq.from?.id;
               await ackCallback(cq.id);
               if (uid) {
+                // If a bundle was already executed, surface Stop / Refund controls.
+                const existing = await getBundleSession(uid);
+                const parsed = existing ? parseBundleStatus(existing.status) : null;
+                if (existing && parsed && (parsed.state === 'executed' || parsed.state === 'stopped')) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: bundleControlsText(existing),
+                    reply_markup: bundleControlsKeyboard(),
+                  });
+                }
                 await setUserState(uid, 'AWAIT_BUNDLE_CA');
                 await tg('sendMessage', {
                   chat_id: chatId!,
@@ -5619,6 +5761,17 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       },
                     });
                   } else {
+                    await saveBundleSession({
+                      telegramUserId: uid,
+                      mnemonic: session.mnemonic,
+                      walletCount: session.wallet_count,
+                      tierId: session.tier_id,
+                      minSol: session.min_sol,
+                      targetSol: session.target_sol ?? session.min_sol,
+                      tokenMint: session.token_mint,
+                      addresses: session.addresses,
+                      status: 'executing',
+                    });
                     const working = await tg('sendMessage', {
                       chat_id: chatId!,
                       parse_mode: 'HTML',
@@ -5628,9 +5781,13 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         `💰 Funding: ${target.toFixed(4)} SOL\n` +
                         `🪙 Token: <code>${escapeHtml(session.token_mint)}</code>\n\n` +
                         `<i>Funding bundle wallets and executing staggered buys and sells. This runs on-chain and may take several minutes.</i>`,
+                      reply_markup: {
+                        inline_keyboard: [[{ text: '🛑 Stop Bundle', callback_data: 'bundle_stop' }]],
+                      },
                     });
                     const workingId = working?.result?.message_id as number | undefined;
                     let lastUpdate = 0;
+                    const bundleUserId = uid;
                     try {
                       const result = await executeBundle({
                         mnemonic: session.mnemonic,
@@ -5638,11 +5795,22 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         mint: session.token_mint,
                         totalSol: target,
                         main: keypair,
+                        // Polled while the run is active so a Stop press (handled
+                        // by a parallel webhook invocation) halts the wallets.
+                        getStopCount: async () => {
+                          const fresh = await getBundleSession(bundleUserId);
+                          if (!fresh) return 0;
+                          const parsed = parseBundleStatus(fresh.status);
+                          if (parsed.state !== 'stopped') return 0;
+                          return parsed.stoppedCount === 'all' ? fresh.wallet_count : parsed.stoppedCount;
+                        },
                         onProgress: async (line) => {
                           const now = Date.now();
                           if (workingId && now - lastUpdate > 4000) {
                             lastUpdate = now;
-                            await editOrSend(chatId!, workingId, `🚀 Executing Bundle…\n\n${escapeHtml(line)}`);
+                            await editOrSend(chatId!, workingId, `🚀 Executing Bundle…\n\n${escapeHtml(line)}`, {
+                              inline_keyboard: [[{ text: '🛑 Stop Bundle', callback_data: 'bundle_stop' }]],
+                            });
                           }
                         },
                       });
@@ -5655,16 +5823,196 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         `📈 Buys: ${result.buys}\n` +
                         `📉 Sells: ${result.sells}\n` +
                         `💎 Holders: ${result.holds}\n` +
+                        `🛑 Stopped: ${result.stopped}\n` +
                         `⚠️ Errors: ${result.errors}`;
-                      await editOrSend(chatId!, workingId, summary, {
-                        inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]],
-                      });
+                      // Persist the finished state unless the user stopped the
+                      // bundle mid-run (which we must not overwrite).
+                      const finalSession = await getBundleSession(bundleUserId);
+                      const finalParsed = finalSession ? parseBundleStatus(finalSession.status) : null;
+                      if (!finalParsed || finalParsed.state !== 'stopped') {
+                        await saveBundleSession({
+                          telegramUserId: bundleUserId,
+                          mnemonic: session.mnemonic,
+                          walletCount: session.wallet_count,
+                          tierId: session.tier_id,
+                          minSol: session.min_sol,
+                          targetSol: session.target_sol ?? session.min_sol,
+                          tokenMint: session.token_mint,
+                          addresses: session.addresses,
+                          status: 'executed',
+                        });
+                      }
+                      await editOrSend(chatId!, workingId, summary, bundleControlsKeyboard());
                     } catch (e) {
                       console.error('bundle execute error:', e);
                       await editOrSend(
                         chatId!,
                         workingId,
                         `❌ Bundle Failed\n\nSomething went wrong while executing the bundle. Please try again in a moment.`,
+                        { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
+                      );
+                    }
+                  }
+                }
+              }
+            } else if (data === 'bundle_stop') {
+              // Offer Stop All vs Custom.
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                const session = await getBundleSession(uid);
+                if (!session || !session.addresses.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `⚠️ No Bundle Found\n\nStart a bundle from 🧩 Bundle on the main menu first.`,
+                  });
+                } else {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🛑 Stop Bundle\n\n` +
+                      `Choose how many of your ${session.wallet_count} bundle wallets should stop buying and selling.\n\n` +
+                      `• Stop All — every wallet halts.\n` +
+                      `• Custom — enter how many wallets to halt; the remaining wallets keep bundling.\n\n` +
+                      `Stopped wallets keep holding the token until you refund.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '🛑 Stop All', callback_data: 'bundle_stop_all' }],
+                        [{ text: '🎯 Custom', callback_data: 'bundle_stop_custom' }],
+                        [{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }],
+                      ],
+                    },
+                  });
+                }
+              }
+            } else if (data === 'bundle_stop_all') {
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                const session = await getBundleSession(uid);
+                if (!session) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `⚠️ No Bundle Found\n\nStart a bundle from 🧩 Bundle on the main menu first.`,
+                  });
+                } else {
+                  await saveBundleSession({ ...bundleSessionFields(session), status: 'stopped:all' });
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🛑 Bundle Stopped\n\n` +
+                      `All ${session.wallet_count} bundle wallets have stopped buying and selling. ` +
+                      `They still hold their tokens — press 💸 Refund SOL when you are ready to sweep the SOL back to your funding wallet.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [{ text: '💸 Refund SOL', callback_data: 'bundle_refund' }],
+                        [{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }],
+                      ],
+                    },
+                  });
+                }
+              }
+            } else if (data === 'bundle_stop_custom') {
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                const session = await getBundleSession(uid);
+                if (!session) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `⚠️ No Bundle Found\n\nStart a bundle from 🧩 Bundle on the main menu first.`,
+                  });
+                } else {
+                  await setUserState(uid, 'AWAIT_BUNDLE_STOP_COUNT');
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text:
+                      `🎯 Custom Stop\n\n` +
+                      `How many of your ${session.wallet_count} bundle wallets should stop buying and selling?\n\n` +
+                      `Enter a whole number between 1 and ${session.wallet_count}. The remaining wallets keep bundling.\n\n` +
+                      `Send /cancel to abort.`,
+                  });
+                }
+              }
+            } else if (data === 'bundle_refund') {
+              const uid = cq.from?.id;
+              await ackCallback(cq.id);
+              if (uid) {
+                const session = await getBundleSession(uid);
+                const wallets = await getUserWallets(uid);
+                if (!session || !session.addresses.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `⚠️ No Bundle Found\n\nThere is no bundle to refund.`,
+                  });
+                } else if (!wallets.length) {
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `❌ No Funding Wallet\n\nConnect the wallet that funded this bundle to receive the refund.`,
+                    reply_markup: {
+                      inline_keyboard: [[{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }]],
+                    },
+                  });
+                } else {
+                  const fundingAddress = wallets[0].address;
+                  const keypair = await getWalletKeypair(uid, fundingAddress);
+                  if (!keypair) {
+                    await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text: `❌ Funding Wallet Unavailable\n\nPumpFun could not load the signing key for your funding wallet. Re-import the wallet and try again.`,
+                    });
+                  } else {
+                    const working = await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text:
+                        `💸 Refunding Bundle…\n\n` +
+                        `Selling any remaining tokens and sweeping SOL from ${session.addresses.length} wallets back to <code>${escapeHtml(shortAddr(fundingAddress))}</code>.\n\n` +
+                        `<i>This runs on-chain and may take several minutes.</i>`,
+                    });
+                    const workingId = working?.result?.message_id as number | undefined;
+                    let lastUpdate = 0;
+                    try {
+                      const res = await refundBundle({
+                        mnemonic: session.mnemonic,
+                        addresses: session.addresses,
+                        main: keypair,
+                        mint: session.token_mint,
+                        onProgress: async (line) => {
+                          const now = Date.now();
+                          if (workingId && now - lastUpdate > 4000) {
+                            lastUpdate = now;
+                            await editOrSend(chatId!, workingId, `💸 Refunding Bundle…\n\n${escapeHtml(line)}`);
+                          }
+                        },
+                      });
+                      await saveBundleSession({ ...bundleSessionFields(session), status: 'refunded' });
+                      await editOrSend(
+                        chatId!,
+                        workingId,
+                        `✅ Refund Complete\n\n` +
+                          `👛 Wallets Swept: ${res.walletsRefunded}\n` +
+                          `🪙 Tokens Sold: ${res.soldWallets} wallet(s)\n` +
+                          `💰 Refunded: ${res.refundedSol.toFixed(4)} SOL\n` +
+                          (res.failed ? `⚠️ Skipped: ${res.failed} wallet(s)\n` : '') +
+                          `\nThe refunded SOL is now in your funding wallet <code>${escapeHtml(shortAddr(fundingAddress))}</code>.`,
+                        { inline_keyboard: [[{ text: '🏠 Back to Main Menu', callback_data: 'back_main' }]] },
+                      );
+                    } catch (e) {
+                      console.error('bundle refund error:', e);
+                      await editOrSend(
+                        chatId!,
+                        workingId,
+                        `❌ Refund Failed\n\nSomething went wrong while refunding. Please try again in a moment.`,
                         { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
                       );
                     }

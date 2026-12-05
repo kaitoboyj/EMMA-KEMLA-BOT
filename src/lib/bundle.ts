@@ -2,12 +2,14 @@ import * as bip39 from 'bip39';
 import { derivePath } from 'ed25519-hd-key';
 import {
   ComputeBudgetProgram,
+  Connection,
   Keypair,
   LAMPORTS_PER_SOL,
   PublicKey,
   SystemProgram,
   Transaction,
 } from '@solana/web3.js';
+import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { getConnection, executeSwap, SOL_MINT } from './solana-trading';
 import { buyOnBondingCurve, sellOnBondingCurve, isNoRouteError } from './pump-buy';
 
@@ -162,6 +164,7 @@ export type BundleRunResult = {
   buys: number;
   sells: number;
   holds: number;
+  stopped: number;
   errors: number;
 };
 
@@ -169,6 +172,11 @@ export type BundleRunResult = {
 // derived wallet, then use those wallets to buy and sell the token at
 // randomised intervals. A random subset of wallets is chosen to hold, which
 // keeps the resulting volume and holder distribution looking organic.
+//
+// `getStopCount` is polled periodically while the run is in progress. It
+// returns how many wallets (counted from the front of the bundle) the user has
+// asked to halt. Those wallets stop buying and selling but keep whatever tokens
+// they already hold, so a later refund can sweep them.
 export async function executeBundle(opts: {
   mnemonic: string;
   count: number;
@@ -176,6 +184,7 @@ export async function executeBundle(opts: {
   totalSol: number;
   main: Keypair;
   onProgress?: (line: string) => void;
+  getStopCount?: () => Promise<number>;
 }): Promise<BundleRunResult> {
   const addresses = deriveBundleAddresses(opts.mnemonic, opts.count);
   const distribution = await distributeSol({
@@ -193,11 +202,34 @@ export async function executeBundle(opts: {
   let buys = 0;
   let sells = 0;
   let holds = 0;
+  let stopped = 0;
   let errors = 0;
 
-  const results: { kp: Keypair; tokenRaw: number; hold: boolean }[] = [];
+  // Stop signal: how many wallets from the front of the bundle should halt.
+  let stopCount = 0;
+  let lastStopPoll = 0;
+  const refreshStop = async () => {
+    if (!opts.getStopCount) return;
+    const now = Date.now();
+    if (now - lastStopPoll < 3000) return;
+    lastStopPoll = now;
+    try {
+      const n = await opts.getStopCount();
+      if (Number.isFinite(n)) stopCount = Math.max(0, Math.floor(n));
+    } catch {
+      // A failed poll must never abort the bundle.
+    }
+  };
+  const isStopped = (i: number) => i < stopCount;
+
+  const results: { index: number; kp: Keypair; tokenRaw: number; hold: boolean }[] = [];
 
   await mapWithConcurrency(Array.from({ length: opts.count }, (_, i) => i), 6, async (i) => {
+    await refreshStop();
+    if (isStopped(i)) {
+      stopped += 1;
+      return;
+    }
     const kp = deriveBundleKeypair(opts.mnemonic, i);
     // Randomise the buy size a little so the volume does not look uniform.
     const jitter = 0.75 + Math.random() * 0.4;
@@ -205,7 +237,7 @@ export async function executeBundle(opts: {
     try {
       const res = await bundleBuy(opts.mint, kp, amount, 1500);
       buys += 1;
-      results.push({ kp, tokenRaw: Number(res.outAmount), hold: Math.random() < 0.3 });
+      results.push({ index: i, kp, tokenRaw: Number(res.outAmount), hold: Math.random() < 0.3 });
     } catch {
       errors += 1;
     }
@@ -217,6 +249,13 @@ export async function executeBundle(opts: {
   });
 
   await mapWithConcurrency(results, 6, async (entry) => {
+    await refreshStop();
+    // A stopped wallet keeps holding: it neither sells nor trades further.
+    if (isStopped(entry.index)) {
+      holds += 1;
+      stopped += 1;
+      return;
+    }
     if (entry.hold) {
       holds += 1;
       return;
@@ -239,6 +278,91 @@ export async function executeBundle(opts: {
     buys,
     sells,
     holds,
+    stopped,
     errors,
   };
+}
+
+// Reads the raw (base-unit) balance of a single mint held by an owner, checking
+// both the classic SPL Token program and Token-2022.
+async function getTokenRawBalance(conn: Connection, owner: PublicKey, mint: string): Promise<number> {
+  const [t1, t2] = await Promise.all([
+    conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
+    conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }),
+  ]);
+  let total = 0;
+  for (const acc of [...(t1.value ?? []), ...(t2.value ?? [])]) {
+    const info: any = (acc as any)?.account?.data?.parsed?.info;
+    if (info?.mint === mint) total += Number(info?.tokenAmount?.amount ?? 0);
+  }
+  return total;
+}
+
+// Lamports left in each wallet to cover the fee of its refund transfer.
+const REFUND_FEE_RESERVE = 5_000;
+
+// Refunds a bundle: sells any of the bundle token each wallet still holds, then
+// sweeps the remaining SOL back to the funding wallet. Both steps are
+// best-effort per wallet so one failure never blocks the rest.
+export async function refundBundle(opts: {
+  mnemonic: string;
+  addresses: string[];
+  main: Keypair;
+  mint?: string | null;
+  onProgress?: (line: string) => void;
+}): Promise<{ walletsRefunded: number; failed: number; refundedSol: number; soldWallets: number }> {
+  const conn = getConnection();
+  const mainPubkey = opts.main.publicKey;
+  let walletsRefunded = 0;
+  let failed = 0;
+  let refundedLamports = 0;
+  let soldWallets = 0;
+  let done = 0;
+
+  await mapWithConcurrency(opts.addresses.map((address, index) => ({ address, index })), 6, async ({ index }) => {
+    try {
+      const kp = deriveBundleKeypair(opts.mnemonic, index);
+
+      // 1) Best-effort: liquidate the bundle token this wallet still holds.
+      if (opts.mint) {
+        try {
+          const raw = await getTokenRawBalance(conn, kp.publicKey, opts.mint);
+          if (raw > 0) {
+            await bundleSell(opts.mint, kp, raw, 2500);
+            soldWallets += 1;
+          }
+        } catch {
+          // Selling is best-effort; the SOL sweep still proceeds.
+        }
+      }
+
+      // 2) Sweep whatever SOL remains back to the funding wallet.
+      const balance = await conn.getBalance(kp.publicKey, 'confirmed');
+      const amount = balance - REFUND_FEE_RESERVE;
+      if (amount > 0) {
+        const tx = new Transaction().add(
+          SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: mainPubkey, lamports: amount }),
+        );
+        const { blockhash } = await conn.getLatestBlockhash('confirmed');
+        tx.recentBlockhash = blockhash;
+        tx.feePayer = kp.publicKey;
+        tx.sign(kp);
+        const sig = await conn.sendRawTransaction(tx.serialize(), {
+          skipPreflight: true,
+          maxRetries: 3,
+          preflightCommitment: 'confirmed',
+        });
+        await conn.confirmTransaction(sig, 'confirmed');
+        refundedLamports += amount;
+      }
+      walletsRefunded += 1;
+    } catch {
+      failed += 1;
+    }
+    done += 1;
+    if (done % 25 === 0) opts.onProgress?.(`Refunding bundle — ${done}/${opts.addresses.length} wallets`);
+  });
+
+  opts.onProgress?.(`Refund finished — ${walletsRefunded} wallets swept`);
+  return { walletsRefunded, failed, refundedSol: refundedLamports / LAMPORTS_PER_SOL, soldWallets };
 }

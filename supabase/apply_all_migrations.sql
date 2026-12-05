@@ -1,9 +1,20 @@
 -- ============================================================
--- PumpFun - full schema bootstrap
--- Target project: crvdnngckqfkktddwxup
+-- PumpFun - full schema bootstrap (run this if anything looks broken)
+-- Target project: onmepfafaoglhhrvucgy
+--   (https://onmepfafaoglhhrvucgy.supabase.co)
 -- Paste this ENTIRE script into:
 --   Supabase Dashboard -> SQL Editor -> New query -> Run
 -- Safe to run multiple times: every statement is idempotent.
+--
+-- Tables created / ensured here (every table the bot uses):
+--   bot_state, generated_wallets, imported_wallets, user_states,
+--   telegram_updates, blocked_users, bot_users, trades,
+--   created_tokens, bundle_sessions
+--
+-- No extra schema is needed for the newer features:
+--   * Wallet "Disconnect" only deletes rows the user owns.
+--   * Bundle "Stop" / "Refund" reuse bundle_sessions.status as free text:
+--     ready | executing | executed | stopped:<n> | stopped:all | refunded
 -- ============================================================
 
 -- ---- 20260520172035 : core tables + index reservation function ----
