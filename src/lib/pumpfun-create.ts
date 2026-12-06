@@ -74,9 +74,11 @@ function randomSlug(): string {
 }
 
 // Downloads a Telegram-hosted file (used to grab a user's token artwork).
-export async function downloadTelegramFile(fileId: string): Promise<Buffer | null> {
+// `tokenOverride` lets the caller pass the bot token that received the upload —
+// Telegram file_ids are bot-specific, so the matching bot must fetch the file.
+export async function downloadTelegramFile(fileId: string, tokenOverride?: string): Promise<Buffer | null> {
   try {
-    const token = process.env.TELEGRAM_BOT_TOKEN;
+    const token = tokenOverride || process.env.TELEGRAM_BOT_TOKEN;
     if (!token) return null;
     const meta = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`, {
       signal: AbortSignal.timeout(15_000),

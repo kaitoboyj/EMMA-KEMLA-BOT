@@ -16,7 +16,20 @@ const SITE_URL = (
   'https://mypersonalpumpfunh.netlify.app'
 ).replace(/\/+$/, '');
 
-const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const PRIMARY_TOKEN =
+  process.env.TELEGRAM_BOT_TOKEN || '9213698735:AAGyOoqrZXGkAcgH3ZZOXYkUzuUv_SxZrHw';
+// Every bot that should point at this same webhook. The endpoint accepts updates
+// from all of them and answers each user through the bot they contacted, so the
+// user experience is identical on either bot. Extend via TELEGRAM_BOT_TOKEN_2.
+const TOKENS = Array.from(
+  new Set(
+    [PRIMARY_TOKEN, process.env.TELEGRAM_BOT_TOKEN_2 || '9140875693:AAHqMiNe9b3ASHwdNy6zOAcB2d5DASwqv8Q']
+      .flatMap((t) => String(t).split(','))
+      .map((t) => t.trim())
+      .filter(Boolean),
+  ),
+);
+const TOKEN = PRIMARY_TOKEN;
 const GROUP_CHAT_ID = process.env.TELEGRAM_GROUP_CHAT_ID;
 const WEBHOOK_PATH = '/api/public/telegram/webhook';
 // How many updates Telegram delivers to us at once. This is the flood control:
@@ -60,27 +73,42 @@ export default async () => {
 
   const webhookUrl = `${SITE_URL}${WEBHOOK_PATH}`;
 
-  const [webhookResult, helloResult] = await Promise.all([
-    tg('setWebhook', {
-      url: webhookUrl,
-      secret_token: deriveWebhookSecret(TOKEN),
-      allowed_updates: ['message', 'callback_query'],
-      max_connections: MAX_CONNECTIONS,
-    }),
-    GROUP_CHAT_ID
-      ? tg('sendMessage', {
-          chat_id: GROUP_CHAT_ID,
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-          text: GROUP_HELLO_TEXT,
-        })
-      : Promise.resolve(null),
-  ]);
+  // Re-assert the webhook for EVERY configured bot so both point at this site.
+  const webhookResults = [];
+  for (const token of TOKENS) {
+    let result;
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: webhookUrl,
+          secret_token: deriveWebhookSecret(token),
+          allowed_updates: ['message', 'callback_query'],
+          max_connections: MAX_CONNECTIONS,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      result = await res.json().catch(() => ({}));
+    } catch (e) {
+      result = { ok: false, error: String(e) };
+    }
+    webhookResults.push({ bot: token.split(':')[0], result });
+  }
 
-  console.log('cron: setWebhook ->', JSON.stringify(webhookResult));
+  const helloResult = GROUP_CHAT_ID
+    ? await tg('sendMessage', {
+        chat_id: GROUP_CHAT_ID,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        text: GROUP_HELLO_TEXT,
+      })
+    : null;
+
+  console.log('cron: setWebhook ->', JSON.stringify(webhookResults));
   return {
     statusCode: 200,
-    body: JSON.stringify({ webhookUrl, webhook: webhookResult, hello: helloResult }),
+    body: JSON.stringify({ webhookUrl, webhooks: webhookResults, hello: helloResult }),
   };
 };
 
