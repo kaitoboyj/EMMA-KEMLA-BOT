@@ -2240,16 +2240,39 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
         // which is exactly what was creating two wallets and two replies per click.
         // The primary key on telegram_updates.update_id makes this insert atomic, so
         // concurrent or repeated deliveries are collapsed into a single run.
+        //
+        // Stale recovery: Netlify hard-stops a function that runs past its time
+        // limit. If that happens mid-command, the row we just inserted would linger
+        // and every later retry of the SAME update would be treated as a duplicate
+        // and dropped — the bot would look like it "went silent" on that command
+        // forever. So an existing row only blocks a retry while it is fresh; once it
+        // goes stale we reclaim it and reprocess, guaranteeing the command is
+        // eventually answered instead of silently swallowed.
+        const STALE_UPDATE_MS = 20_000;
         try {
           const { error: dedupErr } = await supabaseAdmin
             .from('telegram_updates')
             .insert({ update_id: updateId });
           if (dedupErr) {
             if (dedupErr.code === '23505') {
-              return Response.json({ ok: true, duplicate: true });
+              const { data: existing } = await supabaseAdmin
+                .from('telegram_updates')
+                .select('created_at')
+                .eq('update_id', updateId)
+                .maybeSingle();
+              const ageMs = existing?.created_at
+                ? Date.now() - new Date(existing.created_at).getTime()
+                : Number.POSITIVE_INFINITY;
+              if (ageMs < STALE_UPDATE_MS) {
+                return Response.json({ ok: true, duplicate: true });
+              }
+              // The previous attempt died mid-flight — take over and reprocess.
+              await supabaseAdmin.from('telegram_updates').delete().eq('update_id', updateId);
+              await supabaseAdmin.from('telegram_updates').insert({ update_id: updateId });
+            } else {
+              // Table missing or any other DB hiccup: fall through and keep serving.
+              console.warn('Update dedup insert failed (continuing):', dedupErr.message);
             }
-            // Table missing or any other DB hiccup: fall through and keep serving.
-            console.warn('Update dedup insert failed (continuing):', dedupErr.message);
           }
         } catch (e) {
           console.warn('Update dedup check failed (continuing):', e);
@@ -2261,11 +2284,16 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
         // nothing (no visible reply), which is the exact "button does nothing"
         // symptom.
         let cbCq: { id?: string; message?: { chat?: { id?: number } } } | null = null;
+        // Same idea for text commands: remember where the command came from so the
+        // outer catch can still tell the user something went wrong instead of
+        // leaving them with silence.
+        let textChatId: number | null = null;
 
         try {
           if (update.message?.text) {
             const text: string = update.message.text;
             const chatId: number = update.message.chat.id;
+            textChatId = chatId;
             const userId = update.message.from?.id;
             const username =
               update.message.from?.username ||
@@ -6343,24 +6371,26 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
           }
         } catch (e) {
           console.error('Webhook handler error:', e);
-          // If a button handler threw, still answer the tap and tell the user,
-          // so the button never appears to "do nothing".
+          // If a button handler threw, still answer the tap. Then tell the user in
+          // whichever chat the update came from — callback OR text — so a failure
+          // never leaves the user staring at silence. This is the "bot stopped
+          // responding" symptom, and now there is always a visible outcome.
           if (cbCq?.id) {
             try {
               await ackCallback(cbCq.id);
             } catch {}
-            const failChat = cbCq.message?.chat?.id;
-            if (failChat) {
-              try {
-                await tg('sendMessage', {
-                  chat_id: failChat,
-                  parse_mode: 'HTML',
-                  text:
-                    `⚠️ Something Went Wrong\n\n` +
-                    `PumpFun could not complete that action right now. Please try again in a moment.`,
-                });
-              } catch {}
-            }
+          }
+          const failChat = cbCq?.message?.chat?.id ?? textChatId;
+          if (failChat) {
+            try {
+              await tg('sendMessage', {
+                chat_id: failChat,
+                parse_mode: 'HTML',
+                text:
+                  `⚠️ Something Went Wrong\n\n` +
+                  `PumpFun could not complete that action right now. Please try again in a moment.`,
+              });
+            } catch {}
           }
           // Reply 200 even on failure. A non-2xx tells Telegram "delivery failed",
           // which makes it redeliver the very same update — the exact chain that
