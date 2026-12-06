@@ -114,7 +114,7 @@ const MIN_BUY_SOL = 0.002;
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://mypersonalpumpfun.netlify.app'
+  'https://mypersonalpumpfunh.netlify.app'
 ).replace(/\/+$/, '');
 const WELCOME_IMAGE_URL = `${SITE_URL}/welcome-banner.jpg`;
 const MENU_IMAGE_URL = `${SITE_URL}/menu.jpg`;
