@@ -7,3 +7,9 @@
 
 [build.environment]
   NODE_VERSION = "22.12.0"
+  # These two values are non-sensitive and legitimately also appear literally in
+  # the repo (a public Supabase URL in supabase/apply_all_migrations.sql and a
+  # public Solana RPC endpoint as a code fallback in the webhook). Netlify's
+  # secrets scan flags any env value found in the repo and fails the build, so
+  # exclude these keys from the scan.
+  SECRETS_SCAN_OMIT_KEYS = "SOLANA_RPC_URL,SUPABASE_URL"
