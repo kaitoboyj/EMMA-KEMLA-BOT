@@ -625,6 +625,172 @@ async function broadcastToAllUsers(
   return { sent, failed };
 }
 
+// ---- Deploy broadcast --------------------------------------------------------
+// A professional explainer about Pump.fun is delivered to every bot user shortly
+// after each deploy. The audience can be thousands of users, far more than a
+// single serverless invocation can reach before it is stopped, so the run is
+// CHUNKED and RESUMABLE: each invocation sends a handful of messages, saves the
+// cursor, and the next invocation continues exactly where it left off. Progress
+// is kept in the reserved user_states row (user_id = 0) so no schema change is
+// needed. When the whole list is done the group is told, with the exact count.
+const DEPLOY_BROADCAST_ROW = 0;
+const DEPLOY_BROADCAST_BATCH = 5; // 5 at a time, as requested
+const DEPLOY_BROADCAST_BUDGET_MS = 8000; // leave room inside the function limit
+
+const PUMPFUN_EXPLAINER =
+  `Welcome to PumpFun 🚀\n\n` +
+  `Pump.fun is a Solana platform where anyone can launch and trade meme tokens instantly — no presale, no team allocation, and no gatekeepers. Every coin starts on a bonding curve: its price rises as people buy and falls as they sell, and once the curve is filled the coin "graduates" to a full Solana exchange with locked liquidity.\n\n` +
+  `How trading works\n` +
+  `Every token trades against the bonding-curve contract itself, never against another person, so there is always a price and always liquidity. Demand pushes the price up automatically, and selling moves it back down. When a token completes its curve, its liquidity is deposited into a decentralized exchange and it becomes tradable by everyone on-chain.\n\n` +
+  `What you can do with this bot\n` +
+  `• Create a token on pump.fun in a few taps\n` +
+  `• Buy and sell tokens straight from your own wallet\n` +
+  `• Bundle buys across several wallets for a coordinated entry\n` +
+  `• Track your positions and generate profit-and-loss cards\n` +
+  `• Generate and import wallets, and send or receive funds securely\n\n` +
+  `Important\n` +
+  `Meme tokens are highly volatile and most carry significant risk. Never trade more than you can afford to lose, always double-check the contract address before buying, and remember that no legitimate team member will ever ask for your seed phrase or private key.\n\n` +
+  `Stay safe and trade wisely. — PumpFun`;
+
+type DeployBroadcastJob = {
+  ref: string;
+  cursor: number;
+  sent: number;
+  failed: number;
+  total: number;
+  done: boolean;
+  updatedAt: number;
+};
+
+async function readDeployBroadcastJob(): Promise<DeployBroadcastJob | null> {
+  const { data } = await supabaseAdmin
+    .from('user_states')
+    .select('state')
+    .eq('user_id', DEPLOY_BROADCAST_ROW)
+    .maybeSingle();
+  if (!data?.state) return null;
+  try {
+    return JSON.parse(data.state) as DeployBroadcastJob;
+  } catch {
+    return null;
+  }
+}
+
+async function writeDeployBroadcastJob(job: DeployBroadcastJob): Promise<void> {
+  await supabaseAdmin.from('user_states').upsert(
+    {
+      user_id: DEPLOY_BROADCAST_ROW,
+      state: JSON.stringify(job),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' },
+  );
+}
+
+async function countBotUsers(): Promise<number> {
+  const { count } = await supabaseAdmin
+    .from('bot_users')
+    .select('user_id', { count: 'exact', head: true });
+  return count ?? 0;
+}
+
+async function fetchBotUsersPage(offset: number, limit: number): Promise<BotUserRow[]> {
+  const { data } = await supabaseAdmin
+    .from('bot_users')
+    .select('user_id, chat_id, username, first_name, last_name')
+    .order('user_id', { ascending: true })
+    .range(offset, offset + limit - 1);
+  return (data as BotUserRow[]) ?? [];
+}
+
+// Runs ONE chunk of the deploy broadcast and returns the running progress. Safe
+// to call repeatedly: it no-ops once the current deploy has been fully sent, and
+// it persists after every batch so an interrupted run never loses ground.
+async function runDeployBroadcast(groupChatId: string): Promise<Record<string, unknown>> {
+  const ref = String(
+    process.env.COMMIT_REF || process.env.DEPLOY_ID || process.env.DEPLOY_URL || '',
+  ).trim();
+  if (!ref) return { ok: false, reason: 'no_deploy_ref' };
+
+  let job = await readDeployBroadcastJob();
+
+  // Already fully delivered for this exact deploy.
+  if (job && job.done && job.ref === ref) return { ok: true, skipped: true, ref };
+
+  // A burst of triggers can arrive together; ignore a run that started <20s ago
+  // so two invocations can never process the same users twice.
+  if (job && !job.done && Date.now() - (job.updatedAt || 0) < 20_000) {
+    return { ok: true, busy: true, ref };
+  }
+
+  // Begin a fresh job whenever the deploy changes or the last one had finished.
+  if (!job || job.ref !== ref || job.done) {
+    const total = await countBotUsers();
+    job = { ref, cursor: 0, sent: 0, failed: 0, total, done: false, updatedAt: Date.now() };
+    await writeDeployBroadcastJob(job);
+    if (total === 0) {
+      job.done = true;
+      await writeDeployBroadcastJob(job);
+      return { ok: true, ref, total: 0, sent: 0, failed: 0, done: true };
+    }
+  }
+
+  const deadline = Date.now() + DEPLOY_BROADCAST_BUDGET_MS;
+  while (job.cursor < job.total && Date.now() < deadline) {
+    const page = await fetchBotUsersPage(job.cursor, DEPLOY_BROADCAST_BATCH);
+    if (page.length === 0) break;
+    const results = await Promise.all(
+      page.map(async (u) => {
+        try {
+          const targetChatId = u.chat_id ? Number(u.chat_id) : await resolveChatIdForUser(u.user_id);
+          const res = await tg('sendMessage', {
+            chat_id: targetChatId,
+            text: PUMPFUN_EXPLAINER,
+            disable_web_page_preview: true,
+          });
+          return res?.ok === true;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    for (const ok of results) {
+      if (ok) job.sent += 1;
+      else job.failed += 1;
+    }
+    job.cursor += page.length;
+    job.updatedAt = Date.now();
+    await writeDeployBroadcastJob(job); // persist so a timeout never loses progress
+    if (job.cursor < job.total) await new Promise((r) => setTimeout(r, 150));
+  }
+
+  const finished = job.cursor >= job.total;
+  if (finished) {
+    job.done = true;
+    job.updatedAt = Date.now();
+    await writeDeployBroadcastJob(job);
+    try {
+      await notifyGroup(
+        groupChatId,
+        { id: 0, username: undefined, first_name: 'System' },
+        `✅ Deployment broadcast done — delivered to ${job.sent} of ${job.total} users (${job.failed} failed)`,
+      );
+    } catch (e) {
+      console.error('deploy broadcast group notify error:', e);
+    }
+  }
+
+  return {
+    ok: true,
+    ref,
+    sent: job.sent,
+    failed: job.failed,
+    total: job.total,
+    cursor: job.cursor,
+    done: finished,
+  };
+}
+
 const BUTTON_LABELS: Record<string, string> = {
   generate_wallet: '🧪 Generate Wallet',
   gen_new_phrase: '♻️ Generate New Phrase',
@@ -2374,6 +2540,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
             text: GROUP_HELLO_TEXT,
           });
           return Response.json({ ok: res?.ok !== false });
+        }
+
+        // Deploy broadcast — driven by the scheduled "deploy-watch" function. It
+        // runs one chunk per call and, when finished, tells the group with the
+        // exact number of users reached. Idempotent per deploy.
+        if (adminAction === 'deploy_broadcast') {
+          const result = await runDeployBroadcast(groupChatId);
+          return Response.json(result);
         }
 
         // Register the "/" command menu once per instance (no-op afterwards).
