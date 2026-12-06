@@ -19,6 +19,15 @@ const SITE_URL = (
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const GROUP_CHAT_ID = process.env.TELEGRAM_GROUP_CHAT_ID;
 const WEBHOOK_PATH = '/api/public/telegram/webhook';
+// How many updates Telegram delivers to us at once. This is the flood control:
+// Netlify is serverless, so there is no shared process to build a "5 at a time"
+// loop in — Telegram's own queue IS the queue. max_connections=1 means strictly
+// one update at a time; 5 means five at a time, then the next five, and so on.
+// Tune with the MAX_CONNECTIONS env var (1-100) without another code change.
+const MAX_CONNECTIONS = Math.min(
+  Math.max(Number(process.env.MAX_CONNECTIONS || 5) || 5, 1),
+  100,
+);
 
 const GROUP_HELLO_TEXT =
   `👋 Hello from PumpFun\n\n` +
@@ -56,6 +65,7 @@ export default async () => {
       url: webhookUrl,
       secret_token: deriveWebhookSecret(TOKEN),
       allowed_updates: ['message', 'callback_query'],
+      max_connections: MAX_CONNECTIONS,
     }),
     GROUP_CHAT_ID
       ? tg('sendMessage', {

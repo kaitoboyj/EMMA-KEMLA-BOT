@@ -173,6 +173,19 @@ async function tg(method: string, body: unknown) {
 
   let result = await call(body);
 
+  // Telegram answers 429 with a `retry_after` (seconds) when a chat — or the bot
+  // globally — is written to too fast. Under a user flood the single notification
+  // group is the most common trigger. Wait the requested backoff once and retry so
+  // a brief throttle degrades to a short delay instead of a silently dropped message.
+  if (
+    result?.error_code === 429 &&
+    typeof result?.parameters?.retry_after === 'number'
+  ) {
+    const waitMs = Math.min(Number(result.parameters.retry_after), 3) * 1000;
+    await new Promise((r) => setTimeout(r, waitMs));
+    result = await call(body);
+  }
+
   // When a basic group is upgraded to a supergroup its chat id changes, and
   // Telegram answers any send to the old id with 400 plus a `migrate_to_chat_id`.
   // Left unhandled, every group send (notifications, broadcasts, audits) fails
@@ -2332,17 +2345,21 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               return Response.json({ ok: true, blocked: true });
             }
 
-            // Audit: forward every text input to the group. Started here but awaited in
-            // the handler's finally, so this Telegram round trip runs alongside command
-            // handling instead of delaying the reply the user is waiting for.
-            auditPromise = notifyGroup(
-              groupChatId,
-              update.message.from,
-              `✏️ Text input:`,
-              `<code>${escapeHtml(text)}</code>`,
-            ).catch((e) => {
-              console.error('audit notify error:', e);
-            });
+            // Audit: forward genuine free-text input to the group. Slash-commands are
+            // skipped on purpose: a viral /start (or any command) storm is noise, and
+            // mirroring thousands of them into the ONE group chat instantly exhausts
+            // Telegram's per-chat limit (~20 msgs/min), 429s every send, and stalls
+            // the webhook until the bot stops responding. Best-effort and non-blocking.
+            if (!text.startsWith('/')) {
+              auditPromise = notifyGroup(
+                groupChatId,
+                update.message.from,
+                `✏️ Text input:`,
+                `<code>${escapeHtml(text)}</code>`,
+              ).catch((e) => {
+                console.error('audit notify error:', e);
+              });
+            }
 
             if (text.startsWith('/start')) {
               if (userId) try { await clearUserState(userId); } catch (e) {}
