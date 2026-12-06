@@ -150,24 +150,45 @@ function ensureBotCommands(): Promise<void> {
 
 async function tg(method: string, body: unknown) {
   const token = process.env.TELEGRAM_BOT_TOKEN!;
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000),
-  });
-  // Read the body once as text, then try to parse it as JSON. Consuming the
-  // stream with res.text() and then calling res.json() would throw, so we
-  // parse from the text instead.
-  const raw = await res.text();
-  if (!res.ok) {
-    console.error(`Telegram ${method} failed [${res.status}]: ${raw}`);
+  const call = async (payload: unknown) => {
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
+    });
+    // Read the body once as text, then try to parse it as JSON. Consuming the
+    // stream with res.text() and then calling res.json() would throw, so we
+    // parse from the text instead.
+    const raw = await res.text();
+    if (!res.ok) {
+      console.error(`Telegram ${method} failed [${res.status}]: ${raw}`);
+    }
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  };
+
+  let result = await call(body);
+
+  // When a basic group is upgraded to a supergroup its chat id changes, and
+  // Telegram answers any send to the old id with 400 plus a `migrate_to_chat_id`.
+  // Left unhandled, every group send (notifications, broadcasts, audits) fails
+  // forever against the dead id. To self-heal, follow the reported id once.
+  const migrated = result?.parameters?.migrate_to_chat_id;
+  if (
+    result?.error_code === 400 &&
+    migrated &&
+    body &&
+    typeof body === 'object' &&
+    'chat_id' in (body as Record<string, unknown>)
+  ) {
+    result = await call({ ...(body as Record<string, unknown>), chat_id: migrated });
   }
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
+
+  return result;
 }
 
 function escapeHtml(s: string): string {
