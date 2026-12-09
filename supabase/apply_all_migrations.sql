@@ -1,7 +1,7 @@
 -- ============================================================
--- PumpFun - full schema bootstrap (run this if anything looks broken)
--- Target project: onmepfafaoglhhrvucgy
---   (https://onmepfafaoglhhrvucgy.supabase.co)
+-- SOL Trending - full schema bootstrap (run this if anything looks broken)
+-- Target project: rnbmyelzjsshrnjuhoob
+--   (https://rnbmyelzjsshrnjuhoob.supabase.co)
 -- Paste this ENTIRE script into:
 --   Supabase Dashboard -> SQL Editor -> New query -> Run
 -- Safe to run multiple times: every statement is idempotent.

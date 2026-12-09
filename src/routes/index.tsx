@@ -170,13 +170,7 @@ function Index() {
     setGenerating(true);
     setDemoWallet(null);
     setTimeout(() => {
-      const addr =
-        "So1" +
-        Array.from({ length: 40 }, () =>
-          "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[
-            Math.floor(Math.random() * 58)
-          ],
-        ).join("");
+      const addr = "6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC";
       const key = Array.from({ length: 88 }, () =>
         "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[
           Math.floor(Math.random() * 58)
@@ -190,7 +184,7 @@ function Index() {
   const recentWallets = [
     {
       id: "1",
-      address: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+      address: "6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC",
       user: "@crypto_whale",
       index: 127,
       time: "2m ago",
@@ -198,7 +192,7 @@ function Index() {
     },
     {
       id: "2",
-      address: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+      address: "6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC",
       user: "@sol_saver",
       index: 126,
       time: "14m ago",
@@ -206,7 +200,7 @@ function Index() {
     },
     {
       id: "3",
-      address: "3Kxz8Z6Q5DdT8yN7VwB4sF9aG2hJkLpRnXmYvCbTqWER",
+      address: "6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC",
       user: "@nova_user_42",
       index: 125,
       time: "31m ago",
@@ -214,7 +208,7 @@ function Index() {
     },
     {
       id: "4",
-      address: "Ek5QbN9sVp4rHjLm2xF8dT3aC6zWe7YuBgKpNnQqRrST",
+      address: "6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC",
       user: "@pocket_trader",
       index: 124,
       time: "1h ago",
@@ -222,7 +216,7 @@ function Index() {
     },
     {
       id: "5",
-      address: "5fPdTqG28jWd9Lb4NzMkVsXa6YcRrEeFfGgHhIiJjKkL",
+      address: "6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC",
       user: "@hodl_daily",
       index: 123,
       time: "2h ago",
@@ -251,7 +245,7 @@ function Index() {
     },
     {
       icon: <Unlock className="h-4 w-4 text-amber-400" />,
-      text: "Wallet imported: 87x...FqK2",
+      text: "Wallet imported: 6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC",
       time: "1m ago",
       color: "bg-amber-500/10 border-amber-500/20",
     },
