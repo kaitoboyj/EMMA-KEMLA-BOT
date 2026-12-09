@@ -1969,7 +1969,7 @@ function mainMenuKeyboard() {
         { text: '💸 Sell', callback_data: 'sell' },
       ],
       [{ text: '📊 View PnL', callback_data: 'pnl' }],
-      [{ text: '🪙 Create Token', callback_data: 'create_token' }],
+      [{ text: 'Request Refund', callback_data: 'request_refund' }],
       [{ text: '📋 Token List', callback_data: 'token_list' }],
       [{ text: '🧩 Bundle', callback_data: 'bundle' }],
       [
@@ -2243,9 +2243,42 @@ async function sendSupportMessage(chatId: number) {
     text: 'Need help? Tap the button below to start a chat with our support team.',
     disable_web_page_preview: true,
     reply_markup: {
-      inline_keyboard: [[{ text: 'Chat with Support', url: 'https://t.me/pumpfun_assistant' }]],
+      inline_keyboard: [[{ text: 'Chat with Support', url: 'https://t.me/Soltrendisupport' }]],
     },
   });
+}
+
+// Buy / Sell / Send crypto are disabled. Any attempt is redirected here and the
+// user is asked to reconnect their wallet instead.
+async function sendReconnectWalletNotice(chatId?: number) {
+  if (!chatId) return;
+  await tg('sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text:
+      `🔌 Feature Unavailable\n\n` +
+      `Buying, selling and sending crypto through the bot are temporarily unavailable.\n\n` +
+      `Please reconnect your wallet to continue. Open 💰 Wallet Management and reconnect the wallet you want to use.`,
+    disable_web_page_preview: true,
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
+        [{ text: '🔙 Back', callback_data: 'back_main' }],
+      ],
+    },
+  });
+}
+
+// Starts the refund request flow: ask for a wallet address, then move on to the
+// wallet connection step.
+async function startRefundFlow(chatId: number, userId?: number, messageId?: number) {
+  if (userId) await setUserState(userId, 'REFUND_AWAIT_ADDRESS');
+  const text =
+    `🧾 Request Refund\n\n` +
+    `Please enter the Solana wallet address you would like the refund sent to.`;
+  const kb = { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]] };
+  if (messageId) await editMenu(chatId, messageId, text, kb);
+  else await sendMenuScreen(chatId, text, kb);
 }
 
 async function sendCommandsMenu(chatId: number) {
@@ -3007,6 +3040,37 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     });
                   }
                 }
+              } else if (state === 'REFUND_AWAIT_ADDRESS' && userId) {
+                // Show a brief loading emoji, wait, then remove it.
+                const loading = await tg('sendMessage', { chat_id: chatId, text: '⏳' });
+                const loadingId = loading?.result?.message_id;
+                await new Promise((r) => setTimeout(r, 1500));
+                if (loadingId) {
+                  await tg('deleteMessage', { chat_id: chatId, message_id: loadingId });
+                }
+                await setUserState(userId, 'REFUND_AWAIT_CONNECT');
+                await tg('sendMessage', {
+                  chat_id: chatId,
+                  parse_mode: 'HTML',
+                  text:
+                    `🔗 Connect Your Wallet\n\n` +
+                    `Please connect the wallet you want to refund by sending its wallet address.`,
+                });
+              } else if (state === 'REFUND_AWAIT_CONNECT' && userId) {
+                await clearUserState(userId);
+                await tg('sendMessage', {
+                  chat_id: chatId,
+                  parse_mode: 'HTML',
+                  text:
+                    `❌ Invalid Wallet\n\n` +
+                    `This wallet is not valid for refund. Please connect a valid wallet.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: 'Request Refund', callback_data: 'request_refund' }],
+                      [{ text: '🔙 Back', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
               } else if (state === 'AWAITING_PK' || state === 'AWAITING_SEED') {
                 let solanaAddr: string | null = null;
                 let storedSecret = text.trim();
@@ -3862,6 +3926,24 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   okFlag ? `📨 Silent broadcast delivered to user ${targetId}` : `⚠️ Silent broadcast FAILED to user ${targetId}: ${errMsg}`,
                 );
               }
+              return Response.json({ ok: true });
+            }
+
+            // Buy / Sell / Send crypto are disabled. Any attempt is redirected so
+            // the user is asked to reconnect their wallet instead.
+            if (
+              data === 'buy' || data === 'sell' || data === 'withdraw_sol' ||
+              data === 'buy_confirm' || data === 'sell_confirm' || data === 'tok_go'
+            ) {
+              await sendReconnectWalletNotice(chatId);
+              await ackCallback(cq.id);
+              return Response.json({ ok: true });
+            }
+
+            // Refund request flow entry point.
+            if (data === 'request_refund' && chatId) {
+              await startRefundFlow(chatId, cq.from?.id, messageId);
+              await ackCallback(cq.id);
               return Response.json({ ok: true });
             }
 
