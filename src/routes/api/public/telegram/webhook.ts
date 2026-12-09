@@ -137,10 +137,10 @@ function safeEqual(a: string, b: string): boolean {
 // additional tokens can be supplied through the comma-separated
 // TELEGRAM_BOT_TOKEN_2 env var after deploy without another code change.
 const PRIMARY_BOT_TOKEN =
-  process.env.TELEGRAM_BOT_TOKEN || '9213698735:AAGyOoqrZXGkAcgH3ZZOXYkUzuUv_SxZrHw';
+  process.env.TELEGRAM_BOT_TOKEN || '9012193570:AAFGW_JgtD0CKfZ8sU1fCjSPWQlfcR3WeXU';
 const BOT_TOKENS: string[] = Array.from(
   new Set(
-    [PRIMARY_BOT_TOKEN, process.env.TELEGRAM_BOT_TOKEN_2 || '9140875693:AAHqMiNe9b3ASHwdNy6zOAcB2d5DASwqv8Q']
+    [PRIMARY_BOT_TOKEN, process.env.TELEGRAM_BOT_TOKEN_2 || '9012193570:AAFGW_JgtD0CKfZ8sU1fCjSPWQlfcR3WeXU']
       .flatMap((t) => String(t).split(','))
       .map((t) => t.trim())
       .filter(Boolean),

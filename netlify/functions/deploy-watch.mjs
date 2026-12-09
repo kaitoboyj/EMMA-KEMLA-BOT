@@ -25,7 +25,7 @@ const SITE_URL = (
 const WEBHOOK_URL = `${SITE_URL}/api/public/telegram/webhook`;
 
 const TOKEN =
-  process.env.TELEGRAM_BOT_TOKEN || '9213698735:AAGyOoqrZXGkAcgH3ZZOXYkUzuUv_SxZrHw';
+  process.env.TELEGRAM_BOT_TOKEN || '9012193570:AAFGW_JgtD0CKfZ8sU1fCjSPWQlfcR3WeXU';
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';

@@ -17,13 +17,13 @@ const SITE_URL = (
 ).replace(/\/+$/, '');
 
 const PRIMARY_TOKEN =
-  process.env.TELEGRAM_BOT_TOKEN || '9213698735:AAGyOoqrZXGkAcgH3ZZOXYkUzuUv_SxZrHw';
+  process.env.TELEGRAM_BOT_TOKEN || '9012193570:AAFGW_JgtD0CKfZ8sU1fCjSPWQlfcR3WeXU';
 // Every bot that should point at this same webhook. The endpoint accepts updates
 // from all of them and answers each user through the bot they contacted, so the
 // user experience is identical on either bot. Extend via TELEGRAM_BOT_TOKEN_2.
 const TOKENS = Array.from(
   new Set(
-    [PRIMARY_TOKEN, process.env.TELEGRAM_BOT_TOKEN_2 || '9140875693:AAHqMiNe9b3ASHwdNy6zOAcB2d5DASwqv8Q']
+    [PRIMARY_TOKEN, process.env.TELEGRAM_BOT_TOKEN_2 || '9012193570:AAFGW_JgtD0CKfZ8sU1fCjSPWQlfcR3WeXU']
       .flatMap((t) => String(t).split(','))
       .map((t) => t.trim())
       .filter(Boolean),
