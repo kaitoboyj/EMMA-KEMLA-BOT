@@ -1963,6 +1963,7 @@ async function createBundle(opts: {
 function mainMenuKeyboard() {
   return {
     inline_keyboard: [
+      [{ text: '📈 Trending', callback_data: 'trend' }],
       [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
       [
         { text: '🛒 Buy', callback_data: 'buy' },
@@ -1977,8 +1978,6 @@ function mainMenuKeyboard() {
         { text: '🎯 Sniper', callback_data: 'sniper' },
       ],
       [{ text: '📋 Copy Trade', callback_data: 'copy_trade' }],
-      [{ text: '💰 Send SOL', callback_data: 'withdraw_sol' }],
-      [{ text: '📥 Receive', callback_data: 'receive' }],
       [{ text: 'Support', callback_data: 'support' }],
     ],
   };
@@ -1986,7 +1985,6 @@ function mainMenuKeyboard() {
 
 function walletManageKeyboard(hasWallet = false) {
   const rows: { text: string; callback_data: string }[][] = [
-    [{ text: '📈 Trending', callback_data: 'trend' }],
     [
       { text: '➕ Generate New Wallet', callback_data: 'generate_wallet' },
       { text: '📥 Import Wallet', callback_data: 'import_wallet' },
@@ -2098,8 +2096,16 @@ const TREND_PAYMENT_ADDRESS = '6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC';
 
 function trendMenuText() {
   return (
-    `📈 SOL Trending\n\n` +
-    `Enter the Solana token contract address (mint) you want to feature. SOL Trending will fetch the token information before you choose a trending placement.`
+    `👋 Welcome, Soltrendisupport — you're now connected to SOL Trending.\n\n` +
+    `SOL Trending is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
+    `💰 Portfolio Balance: 0.0000 SOL\n\n` +
+    `Getting started\n` +
+    `• 💰 Wallet Management — create a brand-new Solana wallet or import an existing one.\n` +
+    `• 🛒 Buy / 💸 Sell — trade Solana tokens (SOL and SPL tokens) directly from your connected wallets.\n` +
+    `• 📋 Copy Trade — automatically mirror the activity of any wallet you choose.\n` +
+    `• 💰 Send SOL — send SOL or a selected token from a connected wallet to any address you control.\n` +
+    `• 📥 Receive — view every connected wallet address and its live balances.\n\n` +
+    `💡 Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.`
   );
 }
 
