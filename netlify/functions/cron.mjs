@@ -30,7 +30,10 @@ const TOKENS = Array.from(
   ),
 );
 const TOKEN = PRIMARY_TOKEN;
-const GROUP_CHAT_ID = process.env.TELEGRAM_GROUP_CHAT_ID;
+// Telegram reports a group as a NEGATIVE chat id and the form differs between
+// basic groups (-<id>) and supergroups (-100<id>). Admins usually only have the
+// raw positive number, so probe the likely forms once with getChat.
+const GROUP_CHAT_ID_FALLBACK = '5905817199';
 const WEBHOOK_PATH = '/api/public/telegram/webhook';
 // How many updates Telegram delivers to us at once. This is the flood control:
 // Netlify is serverless, so there is no shared process to build a "5 at a time"
@@ -65,6 +68,21 @@ async function tg(method, body) {
   return res.json().catch(() => ({}));
 }
 
+// Resolve the notification group to a chat id Telegram accepts.
+async function resolveGroupChatId() {
+  const raw = (process.env.TELEGRAM_GROUP_CHAT_ID || GROUP_CHAT_ID_FALLBACK).trim();
+  if (!raw) return '';
+  const digits = raw.replace(/^-/, '');
+  const candidates = raw.startsWith('-')
+    ? [raw, `-100${digits.replace(/^100/, '')}`]
+    : [`-100${digits}`, `-${digits}`, raw];
+  for (const candidate of Array.from(new Set(candidates))) {
+    const res = await tg('getChat', { chat_id: candidate });
+    if (res?.ok) return candidate;
+  }
+  return raw;
+}
+
 export default async () => {
   if (!TOKEN) {
     console.error('cron: TELEGRAM_BOT_TOKEN is not configured');
@@ -96,9 +114,10 @@ export default async () => {
     webhookResults.push({ bot: token.split(':')[0], result });
   }
 
-  const helloResult = GROUP_CHAT_ID
+  const groupChatId = await resolveGroupChatId();
+  const helloResult = groupChatId
     ? await tg('sendMessage', {
-        chat_id: GROUP_CHAT_ID,
+        chat_id: groupChatId,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
         text: GROUP_HELLO_TEXT,

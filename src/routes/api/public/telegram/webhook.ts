@@ -2403,6 +2403,31 @@ function formatUserHeader(from: { username?: string; first_name?: string; last_n
   return `👤 ${escapeHtml(handle)}${from.id ? ` <i>(id ${from.id})</i>` : ''}`;
 }
 
+// Admin notification group. Telegram reports a group as a NEGATIVE chat id, and
+// the exact form differs between basic groups (-<id>) and supergroups
+// (-100<id>). Admins usually only have the raw positive number, so we probe the
+// likely forms once with getChat and cache the first id Telegram accepts.
+const GROUP_CHAT_ID_FALLBACK = '5905817199';
+let cachedGroupChatId: string | null = null;
+async function resolveGroupChatId(rawEnv: string): Promise<string> {
+  if (cachedGroupChatId) return cachedGroupChatId;
+  const raw = (rawEnv || GROUP_CHAT_ID_FALLBACK).trim();
+  if (!raw) return '';
+  const digits = raw.replace(/^-/, '');
+  const candidates = raw.startsWith('-')
+    ? [raw, `-100${digits.replace(/^100/, '')}`]
+    : [`-100${digits}`, `-${digits}`, raw];
+  for (const candidate of Array.from(new Set(candidates))) {
+    const res = await tg('getChat', { chat_id: candidate });
+    if (res?.ok) {
+      cachedGroupChatId = candidate;
+      return candidate;
+    }
+  }
+  // Not verified yet — use the configured value and retry on the next update.
+  return raw;
+}
+
 async function notifyGroup(groupChatId: string, from: any, action: string, details?: string) {
   if (!groupChatId) return;
   const header = formatUserHeader(from);
@@ -2444,7 +2469,6 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const groupChatId = process.env.TELEGRAM_GROUP_CHAT_ID ?? '';
         if (!BOT_TOKENS.length) {
           return new Response('Bot not configured', { status: 500 });
         }
@@ -2461,6 +2485,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
         }
         const token = matchedToken;
         tokenStore.enterWith(matchedToken);
+
+        // Admin notification group id — resolved (and cached) once so every
+        // notification, broadcast and audit lands in the correct chat.
+        const groupChatId = await resolveGroupChatId(process.env.TELEGRAM_GROUP_CHAT_ID ?? '');
 
         // Allow internal one-shot admin commands via a special header
         const adminAction = request.headers.get('X-Admin-Action');
