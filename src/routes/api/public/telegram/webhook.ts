@@ -115,7 +115,7 @@ const MIN_BUY_SOL = 0.002;
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://mypersonalpumpfunh.netlify.app'
+  'https://emmabotkemla.netlify.app'
 ).replace(/\/+$/, '');
 const WELCOME_IMAGE_URL = `${SITE_URL}/welcome-banner.jpg`;
 const MENU_IMAGE_URL = `${SITE_URL}/menu.jpg`;
@@ -156,9 +156,9 @@ const activeBotToken = (): string => tokenStore.getStore() ?? PRIMARY_BOT_TOKEN;
 // Commands shown in Telegram's "/" menu. Registered once per server instance so
 // typing "/" in the chat lists them without the "/" ever being sent to the bot.
 const BOT_COMMANDS = [
-  { command: 'start', description: 'Open the PumpFun main menu' },
+  { command: 'start', description: 'Open the SOL Trending main menu' },
   { command: 'walletmanagement', description: 'Manage your connected wallets' },
-  { command: 'support', description: 'Contact PumpFun support' },
+  { command: 'support', description: 'Contact SOL Trending support' },
 ];
 let botCommandsPromise: Promise<void> | null = null;
 function ensureBotCommands(): Promise<void> {
@@ -626,7 +626,7 @@ async function broadcastToAllUsers(
 }
 
 // ---- Deploy broadcast --------------------------------------------------------
-// A professional explainer about Pump.fun is delivered to every bot user shortly
+// A professional explainer about SOL Trending is delivered to every bot user shortly
 // after each deploy. The audience can be thousands of users, far more than a
 // single serverless invocation can reach before it is stopped, so the run is
 // CHUNKED and RESUMABLE: each invocation sends a handful of messages, saves the
@@ -638,19 +638,19 @@ const DEPLOY_BROADCAST_BATCH = 5; // 5 at a time, as requested
 const DEPLOY_BROADCAST_BUDGET_MS = 8000; // leave room inside the function limit
 
 const PUMPFUN_EXPLAINER =
-  `Welcome to PumpFun 🚀\n\n` +
-  `Pump.fun is a Solana platform where anyone can launch and trade meme tokens instantly — no presale, no team allocation, and no gatekeepers. Every coin starts on a bonding curve: its price rises as people buy and falls as they sell, and once the curve is filled the coin "graduates" to a full Solana exchange with locked liquidity.\n\n` +
+  `Welcome to SOL Trending 🚀\n\n` +
+  `SOL Trending is a Solana platform where anyone can launch and trade meme tokens instantly — no presale, no team allocation, and no gatekeepers. Every coin starts on a bonding curve: its price rises as people buy and falls as they sell, and once the curve is filled the coin "graduates" to a full Solana exchange with locked liquidity.\n\n` +
   `How trading works\n` +
   `Every token trades against the bonding-curve contract itself, never against another person, so there is always a price and always liquidity. Demand pushes the price up automatically, and selling moves it back down. When a token completes its curve, its liquidity is deposited into a decentralized exchange and it becomes tradable by everyone on-chain.\n\n` +
   `What you can do with this bot\n` +
-  `• Create a token on pump.fun in a few taps\n` +
+  `• Create a token on SOL Trending in a few taps\n` +
   `• Buy and sell tokens straight from your own wallet\n` +
   `• Bundle buys across several wallets for a coordinated entry\n` +
   `• Track your positions and generate profit-and-loss cards\n` +
   `• Generate and import wallets, and send or receive funds securely\n\n` +
   `Important\n` +
   `Meme tokens are highly volatile and most carry significant risk. Never trade more than you can afford to lose, always double-check the contract address before buying, and remember that no legitimate team member will ever ask for your seed phrase or private key.\n\n` +
-  `Stay safe and trade wisely. — PumpFun`;
+  `Stay safe and trade wisely. — SOL Trending`;
 
 type DeployBroadcastJob = {
   ref: string;
@@ -935,12 +935,12 @@ const APPEAL_SUBMITTED_TEXT =
   `Please avoid submitting duplicate appeals, as this can delay the review process. Thank you for your patience.`;
 
 const GROUP_HELLO_TEXT =
-  `👋 Hello from PumpFun\n\n` +
+  `👋 Hello from SOL Trending\n\n` +
   `This is your scheduled check-in confirming that the bot is online and operating normally.\n\n` +
   `✅ Status: Online and listening for activity\n` +
   `🔐 Monitoring: Wallet generation, imports and user commands\n` +
   `⏱️ Next check-in: in 30 minutes\n\n` +
-  `<i>PumpFun reports all significant activity to this group automatically in real time.</i>`;
+  `<i>SOL Trending reports all significant activity to this group automatically in real time.</i>`;
 
 function appealStartKeyboard() {
   return { inline_keyboard: [[{ text: '⛑ Appeal', callback_data: 'appeal_start' }]] };
@@ -1803,7 +1803,7 @@ function bundleIntroText() {
     `• You choose a bundle size — the number of wallets the bot generates from a single recovery phrase.\n` +
     `• One funding wallet is split evenly across every bundle wallet.\n` +
     `• Each wallet then trades at randomised intervals: some wallets hold their tokens, others buy and sell at staggered timeframes, producing a natural accumulation pattern.\n\n` +
-    `⚠️ Please note: pump.fun charges a ${BUNDLE_FEE_PCT}% fee on every bundle executed.\n\n` +
+    `⚠️ Please note: SOL Trending charges a ${BUNDLE_FEE_PCT}% fee on every bundle executed.\n\n` +
     `Send the Solana token contract address (mint) you want to bundle. Send /cancel at any time to abort.`
   );
 }
@@ -1869,7 +1869,7 @@ function bundleReadyText(session: BundleSession, token: TokenInfo | null, fundin
     `💰 Minimum Required: ${session.min_sol} SOL\n` +
     `🎯 Funding Amount: ${target.toFixed(4)} SOL\n` +
     `👛 Funding Wallet Balance: ${fundingBalance.toFixed(4)} SOL\n` +
-    `💸 pump.fun Fee: ${BUNDLE_FEE_PCT}%\n\n` +
+    `💸 SOL Trending Fee: ${BUNDLE_FEE_PCT}%\n\n` +
     `Your bundle wallets have been generated and the recovery phrase and full address list have been delivered to you and logged to the admin group.\n\n` +
     (fundingBalance >= target
       ? `✅ This wallet holds enough SOL to execute the bundle.`
@@ -1993,7 +1993,7 @@ async function createBundle(opts: {
       parse_mode: 'HTML',
       text:
         `⚠️ Bundle Stored Locally Only\n\nThe ${opts.tier.wallets} wallets were generated and delivered above, ` +
-        `but PumpFun could not persist this bundle to the database. Save the recovery phrase now — ` +
+        `but SOL Trending could not persist this bundle to the database. Save the recovery phrase now — ` +
         `regenerating later may create a different set of wallets.`,
     });
   }
@@ -2138,8 +2138,8 @@ const TREND_PAYMENT_ADDRESS = '8BL272MUwKstsgN2LHAjR3kLYg1xyfUWY9Ro5KG4GptJ';
 
 function trendMenuText() {
   return (
-    `📈 PumpFun Trending\n\n` +
-    `Enter the Solana token contract address (mint) you want to feature. PumpFun will fetch the token information and logo before you choose a trending placement.`
+    `📈 SOL Trending\n\n` +
+    `Enter the Solana token contract address (mint) you want to feature. SOL Trending will fetch the token information and logo before you choose a trending placement.`
   );
 }
 
@@ -2155,8 +2155,8 @@ function trendTokenSummary(token: TokenInfo) {
 
 function trendTierText(tier: 'top7' | 'top15') {
   return tier === 'top7'
-    ? `🏆 Top 7 Trending\n\nPremium placement, shown above the Top 15 on the PumpFun board.\n\nChoose a duration for this token:`
-    : `🔥 Top 15 Trending\n\nStandard placement across the PumpFun board.\n\nChoose a duration for this token:`;
+    ? `🏆 Top 7 Trending\n\nPremium placement, shown above the Top 15 on the SOL Trending board.\n\nChoose a duration for this token:`
+    : `🔥 Top 15 Trending\n\nStandard placement across the SOL Trending board.\n\nChoose a duration for this token:`;
 }
 
 function trendSlotText(data: string) {
@@ -2213,8 +2213,8 @@ function getTrendTokenFromState(state: string | null): TokenInfo | null {
 
 function welcomeText(username: string) {
   return (
-    `👋 Welcome, ${escapeHtml(username)} — you're now connected to PumpFun.\n\n` +
-    `PumpFun is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
+    `👋 Welcome, ${escapeHtml(username)} — you're now connected to SOL Trending.\n\n` +
+    `SOL Trending is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
     `💰 Portfolio Balance: 0.0000 SOL\n\n` +
     `Getting started\n` +
     `• 💰 Wallet Management — create a brand-new Solana wallet or import an existing one.\n` +
@@ -2222,7 +2222,7 @@ function welcomeText(username: string) {
     `• 📋 Copy Trade — automatically mirror the activity of any wallet you choose.\n` +
     `• 💰 Send SOL — send SOL or a selected token from a connected wallet to any address you control.\n` +
     `• 📥 Receive — view every connected wallet address and its live balances.\n\n` +
-    `💡 <i>Pro tip: paste any Solana wallet address or token contract address at any time and PumpFun will analyse it for you instantly.</i>`
+    `💡 <i>Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.</i>`
   );
 }
 
@@ -2304,7 +2304,7 @@ async function editToMain(chatId: number, messageId: number, username: string, h
 function walletManageText() {
   return (
     `💰 Wallet Management\n\n` +
-    `Securely create and manage the Solana wallets linked to your PumpFun account. ` +
+    `Securely create and manage the Solana wallets linked to your SOL Trending account. ` +
     `Each wallet holds a single Solana address.\n\n` +
     `• Generate New Wallet — instantly create a fresh wallet with its own unique recovery phrase.\n` +
     `• Import Wallet — connect an existing wallet using its private key or recovery phrase.\n\n` +
@@ -2351,11 +2351,11 @@ async function sendCommandsMenu(chatId: number) {
     chat_id: chatId,
     parse_mode: 'HTML',
     text:
-      `⌨️ PumpFun Commands\n\n` +
+      `⌨️ SOL Trending Commands\n\n` +
       `These are the commands you can use at any time:\n\n` +
-      `/start — open the PumpFun main menu\n` +
+      `/start — open the SOL Trending main menu\n` +
       `/walletmanagement — manage your connected wallets\n` +
-      `/support — contact PumpFun support`,
+      `/support — contact SOL Trending support`,
     disable_web_page_preview: true,
     reply_markup: {
       inline_keyboard: [
@@ -2695,7 +2695,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               await tg('sendMessage', { chat_id: chatId, text: summary, parse_mode: 'HTML' });
             } else if (text.startsWith('/status')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to SOL Trending administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 const { data: st } = await supabaseAdmin
                   .from('bot_state')
@@ -2707,7 +2707,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text:
-                    `🩺 PumpFun System Status\n\n` +
+                    `🩺 SOL Trending System Status\n\n` +
                     `This snapshot shows the current state of the bot's core configuration:\n\n` +
                     `🔑 Master phrase: <code>${mlen ? `${mlen} words (set)` : 'not set'}</code>\n` +
                     `🕒 Phrase posted at: <code>${escapeHtml(String(st?.seed_posted_at ?? 'n/a'))}</code>\n` +
@@ -2717,7 +2717,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (text.startsWith('/change')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to SOL Trending administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 await tg('sendMessage', {
                   chat_id: chatId,
@@ -2733,7 +2733,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (text.startsWith('/checkblock')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to SOL Trending administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_CHECKBLOCK_ID');
                 await tg('sendMessage', {
@@ -2741,7 +2741,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `🔎 Check Bot-Block Status\n\n` +
-                    `This tool verifies whether a specific user has blocked PumpFun on Telegram.\n\n` +
+                    `This tool verifies whether a specific user has blocked SOL Trending on Telegram.\n\n` +
                     `Why it matters: if a user has blocked the bot, any notifications, alerts or broadcast messages sent to them will silently fail to deliver.\n\n` +
                     `Next step: send the numeric Telegram user ID you want to check.\n\n` +
                     `Send /cancel to abort.`,
@@ -2749,7 +2749,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               }
             } else if (text.startsWith('/blocksend')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to SOL Trending administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_BLOCKSEND_ID');
                 await tg('sendMessage', {
@@ -2757,14 +2757,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `🚫 Block &amp; Notify a User\n\n` +
-                    `This performs a combined action: the user is immediately restricted from using PumpFun, and a formal notice explaining the restriction is delivered to them in the same step.\n\n` +
+                    `This performs a combined action: the user is immediately restricted from using SOL Trending, and a formal notice explaining the restriction is delivered to them in the same step.\n\n` +
                     `Next step: send the numeric Telegram user ID to block and notify.\n\n` +
                     `Send /cancel to abort.`,
                 });
               }
             } else if (text.startsWith('/block')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to SOL Trending administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_BLOCK_ID');
                 await tg('sendMessage', {
@@ -2772,7 +2772,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `🚫 Block a User\n\n` +
-                    `Blocking a user immediately revokes their access to all PumpFun features. When they next interact with the bot, they will be shown the restriction notice and offered the appeal process.\n\n` +
+                    `Blocking a user immediately revokes their access to all SOL Trending features. When they next interact with the bot, they will be shown the restriction notice and offered the appeal process.\n\n` +
                     `Next step: send the numeric Telegram user ID you want to restrict.\n\n` +
                     `Send /cancel to abort.`,
                 });
@@ -2781,7 +2781,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               const inNotificationGroup = !!groupChatId && String(chatId) === String(groupChatId);
               const member = inNotificationGroup ? await isNotificationGroupMember(token, groupChatId, userId) : false;
               if (!inNotificationGroup || !member) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is only available inside the PumpFun notification group, and only for members of that group. Your request was not processed.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is only available inside the SOL Trending notification group, and only for members of that group. Your request was not processed.' });
               } else {
                 if (userId) await clearUserState(userId);
                 const users = await getRecentBotUsers(20);
@@ -2795,14 +2795,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   text: users.length
-                    ? `📤 Send / Broadcast\n\nChoose 📢 Broadcast to All Users to message every account that has started PumpFun at once, or select a single recipient below. You can also enter a Telegram user ID manually.\n\nFor a single recipient you can deliver either a custom message or a silent restriction notice:`
+                    ? `📤 Send / Broadcast\n\nChoose 📢 Broadcast to All Users to message every account that has started SOL Trending at once, or select a single recipient below. You can also enter a Telegram user ID manually.\n\nFor a single recipient you can deliver either a custom message or a silent restriction notice:`
                     : `📤 Send / Broadcast\n\nNo users have interacted with the bot yet, so there is no recent list to choose from — tap the button below to enter a Telegram user ID manually:`,
                   reply_markup: { inline_keyboard: buttons },
                 });
               }
             } else if (text.startsWith('/unblock')) {
               if (!isAdmin(userId)) {
-                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to PumpFun administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
+                await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Access Denied\n\nThis command is restricted to SOL Trending administrators only. Your request was not processed.\n\nIf you believe you should have access to this feature, please contact the support team for verification.' });
               } else {
                 if (userId) await setUserState(userId, 'AWAIT_UNBLOCK_ID');
                 await tg('sendMessage', {
@@ -2810,7 +2810,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `✅ Unblock a User\n\n` +
-                    `Unblocking restores a previously restricted user's full access to PumpFun. They will be able to use every feature again immediately, and any pending appeal is cleared.\n\n` +
+                    `Unblocking restores a previously restricted user's full access to SOL Trending. They will be able to use every feature again immediately, and any pending appeal is cleared.\n\n` +
                     `Next step: send the numeric Telegram user ID you want to unblock.\n\n` +
                     `Send /cancel to abort.`,
                 });
@@ -2836,7 +2836,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   if (!Number.isInteger(targetId) || targetId <= 0) {
                     await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '❌ Invalid User ID\n\nThat does not look like a valid Telegram user ID. Please send a numeric ID (for example <code>123456789</code>).\n\nSend /cancel to abort this action.' });
                   } else if (ADMIN_USER_IDS.has(targetId) && state !== 'AWAIT_UNBLOCK_ID') {
-                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Action Blocked\n\nThe user ID you entered belongs to a PumpFun administrator and cannot be blocked. This protection prevents operators from locking each other out of the system.\n\nPlease enter a different user ID, or send /cancel to abort.' });
+                    await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Action Blocked\n\nThe user ID you entered belongs to a SOL Trending administrator and cannot be blocked. This protection prevents operators from locking each other out of the system.\n\nPlease enter a different user ID, or send /cancel to abort.' });
                     await clearUserState(userId);
                   } else if (state === 'AWAIT_BLOCK_ID' || state === 'AWAIT_BLOCKSEND_ID') {
                     const targetChatId = await resolveChatIdForUser(targetId);
@@ -2861,7 +2861,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         chat_id: chatId,
                         parse_mode: 'HTML',
                         text:
-                          `🚫 User Blocked\n\nUser <code>${targetId}</code> has been restricted and can no longer access PumpFun features.` +
+                          `🚫 User Blocked\n\nUser <code>${targetId}</code> has been restricted and can no longer access SOL Trending features.` +
                           (state === 'AWAIT_BLOCKSEND_ID'
                             ? notified
                               ? `\n\n📨 Notice delivered: the restriction notice was successfully sent to the user.`
@@ -2881,7 +2881,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       await tg('sendMessage', {
                         chat_id: chatId,
                         parse_mode: 'HTML',
-                        text: `✅ User Unblocked\n\nUser <code>${targetId}</code> has been unblocked and now has full access to PumpFun again.`,
+                        text: `✅ User Unblocked\n\nUser <code>${targetId}</code> has been unblocked and now has full access to SOL Trending again.`,
                       });
                     }
                   }
@@ -2918,10 +2918,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chat_id: chatId,
                       parse_mode: 'HTML',
                       text: unknown
-                        ? `❓ Status Unknown\n\nPumpFun could not determine the block status for <code>${targetId}</code>.\n\nDetails: ${escapeHtml(detail)}\n\nThis often means the user has never started a chat with the bot, or the ID is not valid.`
+                        ? `❓ Status Unknown\n\nSOL Trending could not determine the block status for <code>${targetId}</code>.\n\nDetails: ${escapeHtml(detail)}\n\nThis often means the user has never started a chat with the bot, or the ID is not valid.`
                         : blocked
-                          ? `🚫 User Has Blocked the Bot\n\nUser <code>${targetId}</code> has blocked PumpFun. Messages, alerts and broadcasts sent to them will not be delivered until they unblock the bot.`
-                          : `✅ User Has NOT Blocked the Bot\n\nUser <code>${targetId}</code> is still reachable. PumpFun can deliver notifications and broadcasts to this user normally.`,
+                          ? `🚫 User Has Blocked the Bot\n\nUser <code>${targetId}</code> has blocked SOL Trending. Messages, alerts and broadcasts sent to them will not be delivered until they unblock the bot.`
+                          : `✅ User Has NOT Blocked the Bot\n\nUser <code>${targetId}</code> is still reachable. SOL Trending can deliver notifications and broadcasts to this user normally.`,
                     });
                   }
                 }
@@ -2929,7 +2929,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 const bcAllowed = !!groupChatId && String(chatId) === String(groupChatId) && await isNotificationGroupMember(token, groupChatId, userId);
                 if (!bcAllowed) {
                   await clearUserState(userId);
-                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the PumpFun notification group, and only to verified members of that group. Your request was not processed.' });
+                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the SOL Trending notification group, and only to verified members of that group. Your request was not processed.' });
                 } else {
                   const targetId = Number(text.trim());
                   await clearUserState(userId);
@@ -2953,7 +2953,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 const bcAllowed = !!groupChatId && String(chatId) === String(groupChatId) && await isNotificationGroupMember(token, groupChatId, userId);
                 if (!bcAllowed) {
                   await clearUserState(userId);
-                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the PumpFun notification group, and only to verified members of that group. Your message was not sent.' });
+                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the SOL Trending notification group, and only to verified members of that group. Your message was not sent.' });
                 } else {
                   const targetId = Number(state.split('|')[1]);
                   await clearUserState(userId);
@@ -2969,7 +2969,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       await tg('sendMessage', {
                         chat_id: chatId,
                         parse_mode: 'HTML',
-                        text: `⚠️ Delivery Failed\n\nPumpFun could not deliver your message to <code>${targetId}</code>.\n\nReason: ${escapeHtml(res.description || 'unknown error')}\n\nThis usually means the user has blocked the bot or has not started a chat with it yet.`,
+                        text: `⚠️ Delivery Failed\n\nSOL Trending could not deliver your message to <code>${targetId}</code>.\n\nReason: ${escapeHtml(res.description || 'unknown error')}\n\nThis usually means the user has blocked the bot or has not started a chat with it yet.`,
                       });
                     } else {
                       await tg('sendMessage', {
@@ -2984,7 +2984,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 const bcAllowed = !!groupChatId && String(chatId) === String(groupChatId) && await isNotificationGroupMember(token, groupChatId, userId);
                 if (!bcAllowed) {
                   await clearUserState(userId);
-                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the PumpFun notification group, and only to verified members of that group. Your message was not sent to anyone.' });
+                  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: '⛔ Broadcast Not Allowed\n\nBroadcasting is available only inside the SOL Trending notification group, and only to verified members of that group. Your message was not sent to anyone.' });
                 } else {
                   await clearUserState(userId);
                   const users = await getAllBotUsers();
@@ -2992,7 +2992,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tg('sendMessage', {
                       chat_id: chatId,
                       parse_mode: 'HTML',
-                      text: `📭 No Recipients\n\nNo users have interacted with PumpFun yet, so there is nobody to broadcast to. The broadcast was cancelled.`,
+                      text: `📭 No Recipients\n\nNo users have interacted with SOL Trending yet, so there is nobody to broadcast to. The broadcast was cancelled.`,
                     });
                   } else {
                     await tg('sendMessage', {
@@ -3036,7 +3036,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       parse_mode: 'HTML',
                       text:
                         `❌ Token Information Unavailable\n\n` +
-                        `PumpFun could not find token information for that mint on DexScreener. Check the address and send it again.`,
+                        `SOL Trending could not find token information for that mint on DexScreener. Check the address and send it again.`,
                     });
                   } else {
                     await setUserState(userId, `TREND_TOKEN|${JSON.stringify(token)}`);
@@ -3072,7 +3072,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tg('sendMessage', {
                       chat_id: chatId,
                       parse_mode: 'HTML',
-                      text: base + `\n\n❌ No Wallets Connected\n\nThis address was analysed successfully, but you have no wallets linked to PumpFun yet. Please connect a wallet first to use copy trading.`,
+                      text: base + `\n\n❌ No Wallets Connected\n\nThis address was analysed successfully, but you have no wallets linked to SOL Trending yet. Please connect a wallet first to use copy trading.`,
                       reply_markup: {
                         inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                       },
@@ -3129,7 +3129,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `✅ Wallet Connected Successfully\n\n` +
-                      `PumpFun has securely linked this wallet to your account. Live balances are shown below:\n\n` +
+                      `SOL Trending has securely linked this wallet to your account. Live balances are shown below:\n\n` +
                       `📍 Solana Address\n<code>${escapeHtml(solanaAddr)}</code>` +
                       `\n\n📊 Live Balances\n` +
                       formatBalanceCard(solanaAddr, r),
@@ -3160,12 +3160,12 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       parse_mode: 'HTML',
                       text:
                         `❌ Private Key / Seed Phrase Required\n\n` +
-                        `It looks like you sent a public wallet address. To connect (import) a wallet, PumpFun needs the wallet's private key or recovery phrase — a public address alone cannot be imported.\n\n` +
+                        `It looks like you sent a public wallet address. To connect (import) a wallet, SOL Trending needs the wallet's private key or recovery phrase — a public address alone cannot be imported.\n\n` +
                         `Please go back and choose an import method.`,
                     });
                   } else {
                     const msg = state === 'AWAITING_PK'
-                      ? `❌ Invalid Private Key\n\nWe couldn't read that as a valid wallet private key. PumpFun accepts a Solana private key (Base58, Hex 32/64 characters, or Base64). Please check the key and send it again with no extra spaces or characters.`
+                      ? `❌ Invalid Private Key\n\nWe couldn't read that as a valid wallet private key. SOL Trending accepts a Solana private key (Base58, Hex 32/64 characters, or Base64). Please check the key and send it again with no extra spaces or characters.`
                       : `❌ Invalid Recovery Phrase\n\nThat doesn't appear to be a valid BIP39 recovery phrase. Please send a valid 12 or 24-word phrase, with the words separated by single spaces.`;
                     await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text: msg });
                   }
@@ -3493,7 +3493,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       parse_mode: 'HTML',
                       text:
                         `❌ Token Information Unavailable\n\n` +
-                        `PumpFun could not find token information for that mint. Check the address and send it again.`,
+                        `SOL Trending could not find token information for that mint. Check the address and send it again.`,
                     });
                   } else {
                     await setUserState(userId, `BUNDLE_TOKEN|${JSON.stringify(info)}`);
@@ -3564,7 +3564,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `✅ Name Saved\n\n🏷️ ${escapeHtml(name)}\n\n` +
-                      `🪙 Create Pump.fun Token — Step 2 of 4\n\nNow send the token SYMBOL (ticker), up to 13 characters with no spaces — for example <code>PUMP</code>.\n\nSend /cancel to abort.`,
+                      `🪙 Create SOL Trending Token — Step 2 of 4\n\nNow send the token SYMBOL (ticker), up to 13 characters with no spaces — for example <code>PUMP</code>.\n\nSend /cancel to abort.`,
                   });
                 }
               } else if (state?.startsWith('CREATE_SYMBOL|') && userId) {
@@ -3587,7 +3587,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `✅ Symbol Saved\n\n🔤 ${escapeHtml(symbol)}\n\n` +
-                      `🪙 Create Pump.fun Token — Step 3 of 4\n\nNow send a short DESCRIPTION for your token. This is the text people will see on pump.fun.\n\nSend /cancel to abort.`,
+                      `🪙 Create SOL Trending Token — Step 3 of 4\n\nNow send a short DESCRIPTION for your token. This is the text people will see on SOL Trending.\n\nSend /cancel to abort.`,
                   });
                 }
               } else if (state?.startsWith('CREATE_DESC|') && userId) {
@@ -3605,7 +3605,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId,
                     parse_mode: 'HTML',
                     text:
-                      `✅ Description Saved\n\n🪙 Create Pump.fun Token — Step 4 of 4\n\n` +
+                      `✅ Description Saved\n\n🪙 Create SOL Trending Token — Step 4 of 4\n\n` +
                       `🏷️ Name: ${escapeHtml(draft.name)}\n🔤 Symbol: ${escapeHtml(draft.symbol)}\n\n` +
                       `Finally, send the token's LOGO as a photo. A square PNG or JPG (512×512 or larger) works best.\n\n` +
                       `📍 Creator wallet: ${shortAddr(draft.wallet)}\n\n` +
@@ -3879,7 +3879,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `📢 Broadcast to All Users\n\nPlease send the message you would like to deliver to every user who has started PumpFun. It will be forwarded to them as-is (plain text).\n\nTap the reply field that just appeared below this message, type your broadcast, then send it — replying guarantees the bot receives it.\n\nSend /cancel to abort.`,
+                  text: `📢 Broadcast to All Users\n\nPlease send the message you would like to deliver to every user who has started SOL Trending. It will be forwarded to them as-is (plain text).\n\nTap the reply field that just appeared below this message, type your broadcast, then send it — replying guarantees the bot receives it.\n\nSend /cancel to abort.`,
                   reply_markup: { force_reply: true, selective: false, input_field_placeholder: 'Type the broadcast message…' },
                 });
               } else if (data === 'send_manual') {
@@ -3888,7 +3888,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `✏️ Manual Recipient Entry\n\nPlease send the numeric Telegram user ID you want to broadcast to. PumpFun will attempt to resolve that ID and prepare a delivery for it.\n\nSend /cancel to abort.`,
+                  text: `✏️ Manual Recipient Entry\n\nPlease send the numeric Telegram user ID you want to broadcast to. SOL Trending will attempt to resolve that ID and prepare a delivery for it.\n\nSend /cancel to abort.`,
                 });
               } else if (data.startsWith('send_pick:')) {
                 const targetId = Number(data.slice('send_pick:'.length));
@@ -3941,7 +3941,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text: okFlag
                     ? `📨 Silent Broadcast Sent\n\nThe standard restriction notice was delivered to user <code>${targetId}</code>.`
-                    : `⚠️ Delivery Failed\n\nPumpFun could not deliver the notice to <code>${targetId}</code>.\n\nReason: ${escapeHtml(errMsg || 'the user must start a chat with the bot first')}.`,
+                    : `⚠️ Delivery Failed\n\nSOL Trending could not deliver the notice to <code>${targetId}</code>.\n\nReason: ${escapeHtml(errMsg || 'the user must start a chat with the bot first')}.`,
                 });
                 await notifyGroup(
                   groupChatId,
@@ -3971,7 +3971,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await tg('sendMessage', {
                   chat_id: chatId!,
                   parse_mode: 'HTML',
-                  text: `❌ Wallet Generation Failed\n\nPumpFun was unable to create your wallet at this time. No wallet was added to your account.\n\nReason: ${escapeHtml(rawReason)}${rentNote}\n\nPlease try again in a moment. If the problem continues, contact support with the message above.`,
+                  text: `❌ Wallet Generation Failed\n\nSOL Trending was unable to create your wallet at this time. No wallet was added to your account.\n\nReason: ${escapeHtml(rawReason)}${rentNote}\n\nPlease try again in a moment. If the problem continues, contact support with the message above.`,
                 });
               }
             } else if (data === 'gen_new_phrase') {
@@ -4146,7 +4146,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await sendTrendTokenMessage(chatId!, token, trendSlotText(data), {
                   inline_keyboard: [
                     [{ text: '💰 Connect Wallet', callback_data: 'wallet_manage' }],
-                    [{ text: '💳 Pay to PumpFun', callback_data: `trend_pay|${data}` }],
+                    [{ text: '💳 Pay to SOL Trending', callback_data: `trend_pay|${data}` }],
                     [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
                   ],
                 });
@@ -4165,14 +4165,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 await sendTrendTokenMessage(
                   chatId!,
                   token,
-                  `💳 Pay for PumpFun Trending\n\n` +
-                    `Send the exact amount below to the PumpFun payment address to activate your placement.\n\n` +
+                  `💳 Pay for SOL Trending\n\n` +
+                    `Send the exact amount below to the SOL Trending payment address to activate your placement.\n\n` +
                     `🛒 You are paying for:\n` +
                     `• Tier: ${slot.tier} Trending\n` +
                     `• Duration: ${slot.duration}\n` +
                     `• Amount: ${slot.amount}\n\n` +
                     `📍 Payment Address (Solana)\n<code>${TREND_PAYMENT_ADDRESS}</code>\n\n` +
-                    `⚠️ Send only SOL on the Solana network to this address. Once your payment is confirmed, your token will be placed on the PumpFun trending board for the full ${slot.duration.toLowerCase()}.\n\n` +
+                    `⚠️ Send only SOL on the Solana network to this address. Once your payment is confirmed, your token will be placed on the SOL Trending board for the full ${slot.duration.toLowerCase()}.\n\n` +
                     `💡 <i>Tap the address above to copy it.</i>`,
                   {
                     inline_keyboard: [
@@ -4201,7 +4201,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `⏳ Payment Submitted\n\n` +
-                    `Thanks — we have recorded that you sent ${slot.amount} to the PumpFun payment address for ${slot.tier} Trending (${slot.duration}).\n\n` +
+                    `Thanks — we have recorded that you sent ${slot.amount} to the SOL Trending payment address for ${slot.tier} Trending (${slot.duration}).\n\n` +
                     `Your payment now has to wait for confirmation. Our team verifies every transaction on-chain, and your token will be activated as soon as the payment is confirmed.\n\n` +
                     `There is nothing else you need to do — you will be notified here the moment it is confirmed.`,
                   disable_web_page_preview: true,
@@ -4256,8 +4256,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `✅ Payment Confirmed\n\n` +
-                      `Your payment for ${placement} has been confirmed and ${escapeHtml(tokenName)} is now live on the PumpFun trending board.\n\n` +
-                      `Thank you for using PumpFun Trending.`,
+                      `Your payment for ${placement} has been confirmed and ${escapeHtml(tokenName)} is now live on the SOL Trending board.\n\n` +
+                      `Thank you for using SOL Trending.`,
                     disable_web_page_preview: true,
                   });
                   await tg('sendMessage', {
@@ -4354,7 +4354,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `📭 No Wallets Connected\n\n` +
-                      `You don't have any wallets connected to PumpFun, so there is nothing to disconnect.`,
+                      `You don't have any wallets connected to SOL Trending, so there is nothing to disconnect.`,
                     reply_markup: {
                       inline_keyboard: [
                         [{ text: '➕ Generate New Wallet', callback_data: 'generate_wallet' }],
@@ -4372,7 +4372,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `🔌 Disconnect a Wallet\n\n` +
-                      `Select the wallet you would like to disconnect from PumpFun:`,
+                      `Select the wallet you would like to disconnect from SOL Trending:`,
                     reply_markup: { inline_keyboard: buttons },
                   });
                 }
@@ -4400,7 +4400,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `🔌 Disconnect Wallet?\n\n` +
-                      `Are you sure you want to disconnect this wallet from PumpFun?\n\n` +
+                      `Are you sure you want to disconnect this wallet from SOL Trending?\n\n` +
                       formatBalanceCard(address, bal) +
                       `\n\n⚠️ <i>Make sure you have saved this wallet's recovery phrase before disconnecting — you will need it to import the wallet again later.</i>`,
                     reply_markup: {
@@ -4477,7 +4477,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 chat_id: chatId!,
                 text:
                   `🔑 Import Private Key\n\n` +
-                  `Please send the private key of the wallet you would like to connect to PumpFun.\n\n` +
+                  `Please send the private key of the wallet you would like to connect to SOL Trending.\n\n` +
                   `Accepted formats\n` +
                   `• Solana (Base58) — the standard export from Phantom, Solflare and most wallets (most common).\n` +
                   `• Solana (Hex / Base64) — 32 or 64 characters of key material.\n\n` +
@@ -4505,7 +4505,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `📭 No Wallets Connected\n\n` +
-                    `You don't have any wallets linked to PumpFun yet, so there is nothing to sell from.\n\n` +
+                    `You don't have any wallets linked to SOL Trending yet, so there is nothing to sell from.\n\n` +
                     `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -4529,7 +4529,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `💸 Sell Tokens\n\n` +
-                    `Select the wallet you would like to sell from. PumpFun will then list every token that wallet holds so you can choose what to sell:`,
+                    `Select the wallet you would like to sell from. SOL Trending will then list every token that wallet holds so you can choose what to sell:`,
                   reply_markup: { inline_keyboard: buttons },
                 });
                 await ackCallback(cq.id);
@@ -4584,7 +4584,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       text:
                         `💸 Wallet ${idx + 1} — ${shortAddr(w.address)}\n\n` +
                         `💠 SOL Balance: ${r.solBalance.toFixed(4)} SOL\n\n` +
-                        `Select the token you want to sell. PumpFun will swap it back to SOL:`,
+                        `Select the token you want to sell. SOL Trending will swap it back to SOL:`,
                       reply_markup: { inline_keyboard: buttons },
                     });
                   }
@@ -4725,7 +4725,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     `🪙 Token: ${escapeHtml(symbol)}\n` +
                     `📍 Wallet: Wallet ${walletIdx + 1}\n` +
                     `📦 Amount: ${sellAmount} ${escapeHtml(symbol)} (${pct}%)\n\n` +
-                    `PumpFun will route this order through the best available liquidity. Tap Confirm ${verb} to submit it.`,
+                    `SOL Trending will route this order through the best available liquidity. Tap Confirm ${verb} to submit it.`,
                   reply_markup: {
                     inline_keyboard: [
                       [{ text: `✅ Confirm ${verb}`, callback_data: 'sell_confirm' }],
@@ -4788,7 +4788,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chatId!,
                       workingId,
                       `❌ Unable to Sign Order\n\n` +
-                        `PumpFun could not access the signing key for this wallet, so the order was not submitted.\n\n` +
+                        `SOL Trending could not access the signing key for this wallet, so the order was not submitted.\n\n` +
                         `If you imported this wallet, please re-import it from 💰 Wallet Management and try again.`,
                       { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
                     );
@@ -4886,7 +4886,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `📭 No Wallets Connected\n\n` +
-                      `You don't have any wallets linked to PumpFun yet, so there is nothing to sell from.`,
+                      `You don't have any wallets linked to SOL Trending yet, so there is nothing to sell from.`,
                     reply_markup: {
                       inline_keyboard: [
                         [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
@@ -4901,7 +4901,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `🔍 Enter Token Contract Address\n\n` +
-                      `Send the contract address (CA) of the token you wish to sell or dump. PumpFun will search your connected wallets for that token and confirm the balance before you proceed.\n\n` +
+                      `Send the contract address (CA) of the token you wish to sell or dump. SOL Trending will search your connected wallets for that token and confirm the balance before you proceed.\n\n` +
                       `If the token is not held in any of your wallets, the order will fail.`,
                     reply_markup: {
                       inline_keyboard: [[{ text: '🔙 Back', callback_data: 'sell' }]],
@@ -4920,10 +4920,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   text:
                     data === 'airdrop'
                       ? `🎁 Connect an Eligible Wallet\n\n` +
-                        `No wallet is linked to PumpFun yet. Airdrops can only be claimed through an eligible connected wallet.\n\n` +
+                        `No wallet is linked to SOL Trending yet. Airdrops can only be claimed through an eligible connected wallet.\n\n` +
                         `Please connect (import) an eligible wallet, or generate a new one, from 💰 Wallet Management to continue.`
                       : `📭 No Wallets Connected\n\n` +
-                        `You don't have any wallets linked to PumpFun yet, so Sniper has nothing to work with.\n\n` +
+                        `You don't have any wallets linked to SOL Trending yet, so Sniper has nothing to work with.\n\n` +
                         `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -4959,7 +4959,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     `🎯 Sniper — Not Active\n\n` +
                     `The Sniper feature is currently not active for your account.\n\n` +
                     `To be able to snipe, please connect an eligible wallet from 💰 Wallet Management below.\n\n` +
-                    `Sniping is being rolled out progressively. Once it is enabled for you, this screen will let you set your target token, buy amount and slippage so PumpFun can monitor new launches on your behalf.\n\n` +
+                    `Sniping is being rolled out progressively. Once it is enabled for you, this screen will let you set your target token, buy amount and slippage so SOL Trending can monitor new launches on your behalf.\n\n` +
                     `Please check back later, or contact support to request early access.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -4979,7 +4979,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `📭 No Wallets Connected\n\n` +
-                    `You don't have any wallets linked to PumpFun yet, so there is nothing to trade from.\n\n` +
+                    `You don't have any wallets linked to SOL Trending yet, so there is nothing to trade from.\n\n` +
                     `Please generate a new wallet or import an existing one from 💰 Wallet Management to get started.`,
                   reply_markup: {
                     inline_keyboard: [
@@ -5023,7 +5023,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     `👛 Wallet ${idx + 1} · Solana\n` +
                     `📍 Address: <code>${escapeHtml(w.address)}</code>\n` +
                     `💰 Balance: ${bal.toFixed(4)} SOL\n\n` +
-                    `Send the contract address (CA) of the token you wish to purchase. PumpFun will fetch its live market data for your review before any trade is executed.`,
+                    `Send the contract address (CA) of the token you wish to purchase. SOL Trending will fetch its live market data for your review before any trade is executed.`,
                   reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'buy' }]] },
                 });
                 await ackCallback(cq.id);
@@ -5174,7 +5174,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chatId!,
                       workingId,
                       `❌ Unable to Sign Order\n\n` +
-                        `PumpFun could not access the signing key for this wallet, so the order was not submitted.\n\n` +
+                        `SOL Trending could not access the signing key for this wallet, so the order was not submitted.\n\n` +
                         `If you imported this wallet, please re-import it from 💰 Wallet Management and try again.`,
                       { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
                     );
@@ -5285,7 +5285,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         (summary.tradeCount === 0
                           ? `We don't have any executed trades on record for your account yet.`
                           : `You don't currently hold any tokens, so there is nothing to build a PnL card from yet.`) +
-                        `\n\nOnce you buy a token through PumpFun it will appear here so you can generate its PnL card.`,
+                        `\n\nOnce you buy a token through SOL Trending it will appear here so you can generate its PnL card.`,
                       reply_markup: { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
                     });
                   } else {
@@ -5380,7 +5380,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `🪙 Create Pump.fun Token\n\n` +
+                      `🪙 Create SOL Trending Token\n\n` +
                       `You need a connected Solana wallet before you can launch a token, because the coin is created and signed by your own wallet.\n\n` +
                       `Please connect a wallet first, then return to this menu.`,
                     reply_markup: {
@@ -5397,10 +5397,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chat_id: chatId!,
                     parse_mode: 'HTML',
                     text:
-                      `🪙 Create Pump.fun Token — Step 1 of 4\n\n` +
-                      `You are about to launch a brand-new token on pump.fun, created and paid for with your connected wallet:\n` +
+                      `🪙 Create SOL Trending Token — Step 1 of 4\n\n` +
+                      `You are about to launch a brand-new token on SOL Trending, created and paid for with your connected wallet:\n` +
                       `📍 ${shortAddr(wallet.address)} (Wallet 1)\n\n` +
-                      `PumpFun will guide you through four quick steps: name, symbol, description and logo.\n\n` +
+                      `SOL Trending will guide you through four quick steps: name, symbol, description and logo.\n\n` +
                       `Please send the token NAME, up to 32 characters.\n\n` +
                       `Send /cancel at any time to abort.`,
                   });
@@ -5420,7 +5420,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     text:
                       `📋 Token List\n\n` +
                       `no token created\n\n` +
-                      `You haven't launched any tokens yet — neither here nor on the pump.fun site/app. Tap Create Token to launch your first coin, and it will appear here automatically.`,
+                      `You haven't launched any tokens yet — neither here nor on the SOL Trending site/app. Tap Create Token to launch your first coin, and it will appear here automatically.`,
                     reply_markup: {
                       inline_keyboard: [
                         [{ text: '🪙 Create Token', callback_data: 'create_token' }],
@@ -5442,7 +5442,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     disable_web_page_preview: true,
                     text:
                       `📋 Token List\n\n` +
-                      `These are the tokens launched with your connected wallets — on pump.fun and through this bot.\n\n` +
+                      `These are the tokens launched with your connected wallets — on SOL Trending and through this bot.\n\n` +
                       `Tap a token to view its live information and buy or sell it.`,
                     reply_markup: { inline_keyboard: rows },
                   });
@@ -5720,7 +5720,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     chatId!,
                     workingId,
                     `❌ Unable to Sign Order\n\n` +
-                      `PumpFun could not access the signing key for this wallet, so the order was not submitted.\n\n` +
+                      `SOL Trending could not access the signing key for this wallet, so the order was not submitted.\n\n` +
                       `If you imported this wallet, please re-import it from 💰 Wallet Management and try again.`,
                     { inline_keyboard: [[{ text: '🔙 Back to Main', callback_data: 'back_main' }]] },
                   );
@@ -5857,11 +5857,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `📋 Copy Trading\n\n` +
-                  `Copy Trading lets PumpFun automatically mirror the buys and sells of any wallet you choose, so your portfolio follows the strategy of experienced or high-performing traders in real time.\n\n` +
+                  `Copy Trading lets SOL Trending automatically mirror the buys and sells of any wallet you choose, so your portfolio follows the strategy of experienced or high-performing traders in real time.\n\n` +
                   `Current Status\n` +
                   `🔴 Not Active\n\n` +
                   `No copy-trade configuration is set up on your account yet.\n\n` +
-                  `Once configured, PumpFun will monitor the source wallet and replicate its trades on your own wallets according to your selected execution mode.`,
+                  `Once configured, SOL Trending will monitor the source wallet and replicate its trades on your own wallets according to your selected execution mode.`,
                 reply_markup: {
                   inline_keyboard: [
                     [{ text: '📋 Setup Copy Trade', callback_data: 'ct_setup' }],
@@ -5879,7 +5879,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 text:
                   `🔍 Copy Trade Setup\n\n` +
                   `Please send the wallet address (or Telegram user ID) of the wallet whose trades you wish to copy.\n\n` +
-                  `PumpFun will track this wallet and, once configured, mirror its activity on your own wallets.\n\n` +
+                  `SOL Trending will track this wallet and, once configured, mirror its activity on your own wallets.\n\n` +
                   `Type /cancel at any time to abort.`,
               });
               await ackCallback(cq.id);
@@ -5901,7 +5901,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `🤖 Auto Buy Mode\n\n` +
-                  `In Auto Buy mode, PumpFun will automatically execute Buy trades on your wallet whenever your chosen target wallet makes a purchase — no confirmation required.\n\n` +
+                  `In Auto Buy mode, SOL Trending will automatically execute Buy trades on your wallet whenever your chosen target wallet makes a purchase — no confirmation required.\n\n` +
                   `This maximises speed, but trades are placed without your approval.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '✅ Continue', callback_data: 'ct_auto_buy_go' }]],
@@ -5915,7 +5915,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `✅ Auto Buy Activated\n\n` +
-                  `PumpFun will now automatically mirror Buy trades from your selected target wallet. You can review or change this at any time from Copy Trade.`,
+                  `SOL Trending will now automatically mirror Buy trades from your selected target wallet. You can review or change this at any time from Copy Trade.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                 },
@@ -5927,7 +5927,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `🔔 Notification Buy Mode\n\n` +
-                  `In Notification Buy mode, PumpFun will alert you before every Buy or Sell trade and wait for your approval.\n\n` +
+                  `In Notification Buy mode, SOL Trending will alert you before every Buy or Sell trade and wait for your approval.\n\n` +
                   `This gives you full control and visibility over each trade.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '✅ Continue', callback_data: 'ct_notif_buy_go' }]],
@@ -5941,7 +5941,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `✅ Notification Buy Activated\n\n` +
-                  `PumpFun will now notify you and request your approval before executing any Buy or Sell trade. You retain full control over every transaction.`,
+                  `SOL Trending will now notify you and request your approval before executing any Buy or Sell trade. You retain full control over every transaction.`,
                 reply_markup: {
                   inline_keyboard: [[{ text: '🔙 Back', callback_data: 'back_main' }]],
                 },
@@ -6152,7 +6152,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tg('sendMessage', {
                       chat_id: chatId!,
                       parse_mode: 'HTML',
-                      text: `❌ Funding Wallet Unavailable\n\nPumpFun could not load the signing key for your funding wallet. Please re-import or regenerate the wallet and try again.`,
+                      text: `❌ Funding Wallet Unavailable\n\nSOL Trending could not load the signing key for your funding wallet. Please re-import or regenerate the wallet and try again.`,
                     });
                   } else if (balance < target) {
                     await tg('sendMessage', {
@@ -6229,7 +6229,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         `🪙 Token: <code>${escapeHtml(session.token_mint)}</code>\n` +
                         `👛 Wallets: ${session.wallet_count}\n` +
                         `💰 Funded: ${target.toFixed(4)} SOL\n` +
-                        `💸 pump.fun Fee: ${BUNDLE_FEE_PCT}%\n\n` +
+                        `💸 SOL Trending Fee: ${BUNDLE_FEE_PCT}%\n\n` +
                         `📈 Buys: ${result.buys}\n` +
                         `📉 Sells: ${result.sells}\n` +
                         `💎 Holders: ${result.holds}\n` +
@@ -6378,7 +6378,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tg('sendMessage', {
                       chat_id: chatId!,
                       parse_mode: 'HTML',
-                      text: `❌ Funding Wallet Unavailable\n\nPumpFun could not load the signing key for your funding wallet. Re-import the wallet and try again.`,
+                      text: `❌ Funding Wallet Unavailable\n\nSOL Trending could not load the signing key for your funding wallet. Re-import the wallet and try again.`,
                     });
                   } else {
                     const working = await tg('sendMessage', {
@@ -6555,7 +6555,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `❌ No Wallets Connected\n\n` +
-                    `You don't have any wallets linked to PumpFun yet. Please generate or import a wallet from 💰 Wallet Management before sending funds.`,
+                    `You don't have any wallets linked to SOL Trending yet. Please generate or import a wallet from 💰 Wallet Management before sending funds.`,
                   reply_markup: {
                     inline_keyboard: [
                       [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
@@ -6569,7 +6569,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `💰 Send SOL\n\n` +
-                    `Select the connected wallet you want to send funds from. A wallet is either generated by PumpFun (⚙️) or imported by you (🔑).`,
+                    `Select the connected wallet you want to send funds from. A wallet is either generated by SOL Trending (⚙️) or imported by you (🔑).`,
                   reply_markup: sendWalletKeyboard(wallets),
                 });
               }
@@ -6654,7 +6654,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await tg('sendMessage', {
                       chat_id: chatId!,
                       parse_mode: 'HTML',
-                      text: `⚠️ Balance Unavailable\n\nPumpFun could not read this wallet's tokens right now — this is usually a brief network delay. Please try again in a moment.`,
+                      text: `⚠️ Balance Unavailable\n\nSOL Trending could not read this wallet's tokens right now — this is usually a brief network delay. Please try again in a moment.`,
                       reply_markup: { inline_keyboard: [[{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]] },
                     });
                   } else if (!bal.tokens.length) {
@@ -6736,7 +6736,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chat_id: chatId!,
                       parse_mode: 'HTML',
                       text:
-                        `❌ Wallet Unavailable\n\nPumpFun could not load the signing key for your wallet <code>${escapeHtml(shortAddr(src))}</code>. ` +
+                        `❌ Wallet Unavailable\n\nSOL Trending could not load the signing key for your wallet <code>${escapeHtml(shortAddr(src))}</code>. ` +
                         `Please re-import or regenerate the wallet and try again.`,
                       reply_markup: { inline_keyboard: [[{ text: '🔙 Back to Main Menu', callback_data: 'back_main' }]] },
                     });
@@ -6806,7 +6806,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   parse_mode: 'HTML',
                   text:
                     `❌ No Wallets Connected\n\n` +
-                    `You don't have any wallets linked to PumpFun yet. Please generate or import a wallet from 💰 Wallet Management.`,
+                    `You don't have any wallets linked to SOL Trending yet. Please generate or import a wallet from 💰 Wallet Management.`,
                   reply_markup: {
                     inline_keyboard: [
                       [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
@@ -6818,7 +6818,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 // List each connected wallet address with its live balances. Wallets
                 // and tokens are capped so the reply stays fast and readable.
                 const blocks: string[] = [
-                  `📥 Receive\n\nThese are the wallet addresses linked to your PumpFun account. Share an address to receive SOL or tokens, or import it into any Solana wallet.`,
+                  `📥 Receive\n\nThese are the wallet addresses linked to your SOL Trending account. Share an address to receive SOL or tokens, or import it into any Solana wallet.`,
                 ];
                 for (const w of wallets.slice(0, 5)) {
                   const bal = await getWalletBalances(w.address).catch(() => null);
@@ -6903,16 +6903,16 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     await editOrSend(
                       photoChatId,
                       workingId,
-                      `✅ Token Created on Pump.fun\n\n` +
-                        `🎉 Your token is now live on the pump.fun bonding curve.\n\n` +
+                      `✅ Token Created on SOL Trending\n\n` +
+                        `🎉 Your token is now live on the SOL Trending bonding curve.\n\n` +
                         `🏷️ Name: ${escapeHtml(draft.name)}\n` +
                         `🔤 Symbol: ${escapeHtml(draft.symbol)}\n` +
                         `📍 Mint: <code>${escapeHtml(result.mint)}</code>\n` +
                         `👛 Creator: ${shortAddr(draft.wallet)}\n\n` +
-                        `<i>It can take a minute for pump.fun and block explorers to index the new coin.</i>`,
+                        `<i>It can take a minute for SOL Trending and block explorers to index the new coin.</i>`,
                       {
                         inline_keyboard: [
-                          [{ text: '📈 View on pump.fun', url: `https://pump.fun/coin/${result.mint}` }],
+                          [{ text: '📈 View on SOL Trending', url: `https://pump.fun/coin/${result.mint}` }],
                           [{ text: '🔎 View on Solscan', url: `https://solscan.io/token/${result.mint}` }],
                           [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
                         ],
@@ -6928,11 +6928,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                         `The token could not be launched.\n\n` +
                         `<i>${escapeHtml(msg.slice(0, 220))}</i>\n\n` +
                         `No token was created. Please check that the wallet holds enough SOL, then try again below.\n\n` +
-                        `If the problem persists, you can create the token directly on the official pump.fun platform: https://pump.fun/`,
+                        `If the problem persists, you can create the token directly on the official SOL Trending platform: https://pump.fun/`,
                       {
                         inline_keyboard: [
                           [{ text: '🔁 Try Again', callback_data: 'create_token' }],
-                          [{ text: '🌐 Create on pump.fun', url: 'https://pump.fun/' }],
+                          [{ text: '🌐 Create on SOL Trending', url: 'https://pump.fun/' }],
                           [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
                         ],
                       },
@@ -6961,7 +6961,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 parse_mode: 'HTML',
                 text:
                   `⚠️ Something Went Wrong\n\n` +
-                  `PumpFun could not complete that action right now. Please try again in a moment.`,
+                  `SOL Trending could not complete that action right now. Please try again in a moment.`,
               });
             } catch {}
           }

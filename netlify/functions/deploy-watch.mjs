@@ -1,6 +1,6 @@
 // Netlify Scheduled Function — runs every minute on the production deploy.
 //
-// PURPOSE: after every deploy, broadcast the Pump.fun explainer to ALL bot
+// PURPOSE: after every deploy, broadcast the SOL Trending explainer to ALL bot
 // users, 5 at a time, and report the total in the group when finished.
 //
 // It works in tandem with the webhook's `deploy_broadcast` action:
@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://mypersonalpumpfunh.netlify.app'
+  'https://emmabotkemla.netlify.app'
 ).replace(/\/+$/, '');
 const WEBHOOK_URL = `${SITE_URL}/api/public/telegram/webhook`;
 

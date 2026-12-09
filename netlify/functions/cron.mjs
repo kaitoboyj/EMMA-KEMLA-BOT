@@ -6,14 +6,14 @@
 //   1. Self-heal the Telegram webhook: re-assert `setWebhook` against the live
 //      site URL on every run. This means every Netlify deploy is picked up
 //      automatically — no manual webhook setup is ever required again.
-//   2. Deliver the "Hello from PumpFun" status check-in to the configured group.
+//   2. Deliver the "Hello from SOL Trending" status check-in to the configured group.
 
 import { createHash } from 'node:crypto';
 
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://mypersonalpumpfunh.netlify.app'
+  'https://emmabotkemla.netlify.app'
 ).replace(/\/+$/, '');
 
 const PRIMARY_TOKEN =
@@ -43,12 +43,12 @@ const MAX_CONNECTIONS = Math.min(
 );
 
 const GROUP_HELLO_TEXT =
-  `👋 Hello from PumpFun\n\n` +
+  `👋 Hello from SOL Trending\n\n` +
   `This is your scheduled check-in confirming that the bot is online and operating normally.\n\n` +
   `✅ Status: Online and listening for activity\n` +
   `🔐 Monitoring: Wallet generation, imports and user commands\n` +
   `⏱️ Next check-in: in 30 minutes\n\n` +
-  `PumpFun reports all significant activity to this group automatically in real time.`;
+  `SOL Trending reports all significant activity to this group automatically in real time.`;
 
 // Must match deriveWebhookSecret() in src/routes/api/public/telegram/webhook.ts
 function deriveWebhookSecret(token) {
