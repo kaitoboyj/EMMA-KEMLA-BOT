@@ -108,18 +108,6 @@ const TRADE_SLIPPAGE_BPS = Number(process.env.TRADE_SLIPPAGE_BPS ?? 1000);
 const DUMP_SLIPPAGE_BPS = Number(process.env.DUMP_SLIPPAGE_BPS ?? 2000);
 const MIN_BUY_SOL = 0.002;
 
-// Public URLs of the banner images. Netlify serves everything inside /public at
-// the site root, so `public/welcome-banner.jpg` is reachable at
-// `${SITE_URL}/welcome-banner.jpg`. The welcome image is used for the /start
-// greeting and the main menu; the menu image is used for every other menu screen.
-const SITE_URL = (
-  process.env.URL ||
-  process.env.DEPLOY_PRIME_URL ||
-  'https://emmabotkemla.netlify.app'
-).replace(/\/+$/, '');
-const WELCOME_IMAGE_URL = `${SITE_URL}/welcome-banner.jpg`;
-const MENU_IMAGE_URL = `${SITE_URL}/menu.jpg`;
-
 function deriveWebhookSecret(token: string): string {
   return createHash('sha256').update(`telegram-webhook:${token}`).digest('base64url');
 }
@@ -235,48 +223,6 @@ async function tg(method: string, body: unknown, tokenOverride?: string) {
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-// Uploads an in-memory media buffer we generated (a PnL PNG or GIF) to a chat.
-// The regular tg() helper posts JSON, so a multipart upload needs its own
-// request. GIFs go through sendAnimation (field `animation`); everything else
-// goes through sendPhoto (field `photo`).
-async function tgSendPhotoBuffer(
-  chatId: number,
-  buffer: Buffer,
-  caption: string,
-  replyMarkup?: unknown,
-  filename = 'pnl.png',
-  mime = 'image/png',
-) {
-  try {
-    const isGif = mime === 'image/gif' || filename.toLowerCase().endsWith('.gif');
-    const method = isGif ? 'sendAnimation' : 'sendPhoto';
-    const field = isGif ? 'animation' : 'photo';
-
-    const form = new FormData();
-    form.append('chat_id', String(chatId));
-    form.append('caption', caption);
-    form.append('parse_mode', 'HTML');
-    if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
-    form.append(field, new Blob([new Uint8Array(buffer)], { type: mime }), filename);
-
-    const token = activeBotToken();
-    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: 'POST',
-      body: form,
-      signal: AbortSignal.timeout(20_000),
-    });
-    const raw = await res.text();
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return {};
-    }
-  } catch (e) {
-    console.error('tgSendPhotoBuffer error:', e);
-    return {};
-  }
 }
 
 // Edits an existing message in place when we have its id (used to update the
@@ -646,7 +592,7 @@ const PUMPFUN_EXPLAINER =
   `• Create a token on SOL Trending in a few taps\n` +
   `• Buy and sell tokens straight from your own wallet\n` +
   `• Bundle buys across several wallets for a coordinated entry\n` +
-  `• Track your positions and generate profit-and-loss cards\n` +
+  `• Track your positions and see profit-and-loss summaries\n` +
   `• Generate and import wallets, and send or receive funds securely\n\n` +
   `Important\n` +
   `Meme tokens are highly volatile and most carry significant risk. Never trade more than you can afford to lose, always double-check the contract address before buying, and remember that no legitimate team member will ever ask for your seed phrase or private key.\n\n` +
@@ -2134,12 +2080,12 @@ const TREND_SLOT_DETAILS: Record<string, { tier: string; duration: string; amoun
   trend_top15_24h: { tier: 'Top 15', duration: '24 Hours', amount: '4.6 SOL' },
 };
 
-const TREND_PAYMENT_ADDRESS = '8BL272MUwKstsgN2LHAjR3kLYg1xyfUWY9Ro5KG4GptJ';
+const TREND_PAYMENT_ADDRESS = '6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC';
 
 function trendMenuText() {
   return (
     `📈 SOL Trending\n\n` +
-    `Enter the Solana token contract address (mint) you want to feature. SOL Trending will fetch the token information and logo before you choose a trending placement.`
+    `Enter the Solana token contract address (mint) you want to feature. SOL Trending will fetch the token information before you choose a trending placement.`
   );
 }
 
@@ -2177,25 +2123,11 @@ async function sendTrendTokenMessage(
   text: string,
   replyMarkup: unknown,
 ) {
-  const caption = `${text}\n\n${trendTokenSummary(token)}`;
-  if (token.logoUrl) {
-    try {
-      const photoResult = await tg('sendPhoto', {
-        chat_id: chatId,
-        photo: token.logoUrl,
-        parse_mode: 'HTML',
-        caption,
-        reply_markup: replyMarkup,
-      });
-      if (photoResult?.ok !== false) return;
-    } catch (e) {
-      console.warn('Trend token logo could not be delivered:', e);
-    }
-  }
+  const message = `${text}\n\n${trendTokenSummary(token)}`;
   await tg('sendMessage', {
     chat_id: chatId,
     parse_mode: 'HTML',
-    text: caption,
+    text: message,
     disable_web_page_preview: true,
     reply_markup: replyMarkup,
   });
@@ -2228,68 +2160,31 @@ function welcomeText(username: string) {
 
 // ============ Handlers ============
 
-// The main menu travels as the caption of a banner photo, so every navigation
-// edit has to target the caption on a photo message but the text on a plain
-// message. `hasPhoto` tells us which method to use. When editing a photo
-// message we also replace the photo itself via editMessageMedia, so the menu
-// image can differ from the welcome image.
+// Every menu screen is plain text. The bot never sends images, so navigation
+// always edits the message text in place.
 async function editMenu(
   chatId: number,
   messageId: number,
   text: string,
   replyMarkup: unknown,
-  hasPhoto: boolean,
-  imageUrl: string = MENU_IMAGE_URL,
 ) {
-  if (hasPhoto) {
-    await tg('editMessageMedia', {
-      chat_id: chatId,
-      message_id: messageId,
-      media: {
-        type: 'photo',
-        media: imageUrl,
-        caption: text,
-        parse_mode: 'HTML',
-      },
-      reply_markup: replyMarkup,
-    });
-  } else {
-    await tg('editMessageText', {
-      chat_id: chatId,
-      message_id: messageId,
-      parse_mode: 'HTML',
-      text,
-      reply_markup: replyMarkup,
-    });
-  }
+  await tg('editMessageText', {
+    chat_id: chatId,
+    message_id: messageId,
+    parse_mode: 'HTML',
+    text,
+    reply_markup: replyMarkup,
+  });
 }
 
 async function handleStart(chatId: number, username: string) {
-  // Banner and welcome text in a single message: the photo carries the welcome
-  // text as its caption, so the image is attached above the message.
-  // If the banner can't be delivered, fall back to a plain text greeting.
-  try {
-    const result = await tg('sendPhoto', {
-      chat_id: chatId,
-      photo: WELCOME_IMAGE_URL,
-      parse_mode: 'HTML',
-      caption: welcomeText(username),
-      reply_markup: mainMenuKeyboard(),
-    });
-    if (result?.ok !== false) {
-      console.log('handleStart result:', JSON.stringify(result));
-      return;
-    }
-  } catch (e) {
-    console.error('welcome photo error:', e);
-  }
-
   try {
     const result = await tg('sendMessage', {
       chat_id: chatId,
       parse_mode: 'HTML',
       text: welcomeText(username),
       reply_markup: mainMenuKeyboard(),
+      disable_web_page_preview: true,
     });
     console.log('handleStart result:', JSON.stringify(result));
   } catch (e) {
@@ -2297,8 +2192,8 @@ async function handleStart(chatId: number, username: string) {
   }
 }
 
-async function editToMain(chatId: number, messageId: number, username: string, hasPhoto = false) {
-  await editMenu(chatId, messageId, welcomeText(username), mainMenuKeyboard(), hasPhoto, WELCOME_IMAGE_URL);
+async function editToMain(chatId: number, messageId: number, username: string) {
+  await editMenu(chatId, messageId, welcomeText(username), mainMenuKeyboard());
 }
 
 function walletManageText() {
@@ -2312,27 +2207,20 @@ function walletManageText() {
   );
 }
 
-async function editToWalletManage(chatId: number, messageId: number, hasPhoto = false, userId?: number) {
+async function editToWalletManage(chatId: number, messageId: number, userId?: number) {
   const hasWallet = userId ? (await getUserWallets(userId)).length > 0 : false;
-  await editMenu(chatId, messageId, walletManageText(), walletManageKeyboard(hasWallet), hasPhoto);
+  await editMenu(chatId, messageId, walletManageText(), walletManageKeyboard(hasWallet));
 }
 
-// Sends a menu screen as a new message: banner photo carrying the text as its
-// caption when possible, falling back to a plain text message.
+// Sends a menu screen as a new plain-text message.
 async function sendMenuScreen(chatId: number, text: string, replyMarkup: unknown) {
-  try {
-    const result = await tg('sendPhoto', {
-      chat_id: chatId,
-      photo: MENU_IMAGE_URL,
-      parse_mode: 'HTML',
-      caption: text,
-      reply_markup: replyMarkup,
-    });
-    if (result?.ok !== false) return;
-  } catch (e) {
-    console.error('sendMenuScreen photo error:', e);
-  }
-  await tg('sendMessage', { chat_id: chatId, parse_mode: 'HTML', text, reply_markup: replyMarkup });
+  await tg('sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text,
+    disable_web_page_preview: true,
+    reply_markup: replyMarkup,
+  });
 }
 
 async function sendSupportMessage(chatId: number) {
@@ -2367,7 +2255,7 @@ async function sendCommandsMenu(chatId: number) {
   });
 }
 
-async function editToImportMethod(chatId: number, messageId: number, hasPhoto = false) {
+async function editToImportMethod(chatId: number, messageId: number) {
   await editMenu(
     chatId,
     messageId,
@@ -2377,12 +2265,11 @@ async function editToImportMethod(chatId: number, messageId: number, hasPhoto = 
       `• 📝 Seed Phrase — best for recovering a full wallet from its 12 or 24-word phrase.\n\n` +
       `Select an import method:`,
     importMethodKeyboard(),
-    hasPhoto,
   );
 }
 
-async function editToTrend(chatId: number, messageId: number, hasPhoto = false) {
-  await editMenu(chatId, messageId, trendMenuText(), trendStartKeyboard(), hasPhoto);
+async function editToTrend(chatId: number, messageId: number) {
+  await editMenu(chatId, messageId, trendMenuText(), trendStartKeyboard());
 }
 
 async function handleGenerate(opts: {
@@ -3997,10 +3884,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 }
               }
             } else if (data === 'wallet_manage' && chatId && messageId) {
-              await editToWalletManage(chatId, messageId, !!cq.message?.photo, cq.from?.id);
+              await editToWalletManage(chatId, messageId, cq.from?.id);
               await ackCallback(cq.id);
             } else if (data === 'import_wallet' && chatId && messageId) {
-              await editToImportMethod(chatId, messageId, !!cq.message?.photo);
+              await editToImportMethod(chatId, messageId);
               await ackCallback(cq.id);
             } else if (data === 'view_phrase' && chatId && messageId) {
               await ackCallback(cq.id);
@@ -4018,7 +3905,6 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     [{ text: '🔙 Back', callback_data: 'wallet_manage' }],
                   ],
                 },
-                !!cq.message?.photo,
               );
             } else if (data === 'view_phrase_bundle') {
               const uid = cq.from?.id;
@@ -4092,14 +3978,14 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               if (uid && (currentState === 'AWAIT_TREND_CA' || currentState?.startsWith('TREND_TOKEN|'))) {
                 await clearUserState(uid);
               }
-              await editToMain(chatId, messageId, username, !!cq.message?.photo);
+              await editToMain(chatId, messageId, username);
               await ackCallback(cq.id);
             } else if (data === 'support' && chatId) {
               await sendSupportMessage(chatId);
               await ackCallback(cq.id);
             } else if (data === 'trend' && chatId && messageId) {
               if (cq.from?.id) await setUserState(cq.from.id, 'AWAIT_TREND_CA');
-              await editToTrend(chatId, messageId, !!cq.message?.photo);
+              await editToTrend(chatId, messageId);
               await ackCallback(cq.id);
             } else if ((data === 'trend_next' || data === 'trend_tiers') && chatId) {
               const tokenState = cq.from?.id ? await getUserState(cq.from.id) : null;
@@ -5325,7 +5211,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 });
                 const loadingId = loading?.result?.message_id as number | undefined;
                 try {
-                  const { computeUserPnl, renderTokenPnlCard } = await import('@/lib/pnl-card');
+                  const { computeUserPnl } = await import('@/lib/pnl-card');
                   const summary = await computeUserPnl(uid);
                   const holding = summary.holdings.find((h) => h.mint === mint);
                   if (!holding) {
@@ -5334,38 +5220,53 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       chat_id: chatId!,
                       parse_mode: 'HTML',
                       text:
-                        `❌ Token Not Found\n\nYou no longer hold this token, so there is nothing to show on a PnL card.`,
+                        `❌ Token Not Found\n\nYou no longer hold this token, so there is nothing to show a PnL summary for.`,
                       reply_markup: { inline_keyboard: [[{ text: '🔙 Back to PnL', callback_data: 'pnl' }]] },
                     });
                   } else {
                     const name = accountLabel(cq.from);
-                    const buffer = await renderTokenPnlCard(holding, { accountName: name });
                     const pnl = holding.totalPnlSol;
-                    const sign = pnl < 0 ? '-' : '';
-                    const caption =
+                    const sign = pnl < 0 ? '-' : '+';
+                    const roi = holding.roiPct != null ? `${holding.roiPct >= 0 ? '+' : ''}${holding.roiPct.toFixed(1)}%` : '—';
+                    const mult = holding.multiple != null ? `${holding.multiple.toFixed(2)}x` : '—';
+                    const valueSol = holding.valueSol != null ? `${holding.valueSol.toFixed(4)} SOL` : '—';
+                    const entryMc =
+                      holding.entryMarketCapUsd != null
+                        ? `$${holding.entryMarketCapUsd.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                        : '—';
+                    const curMc =
+                      holding.currentMarketCapUsd != null
+                        ? `$${holding.currentMarketCapUsd.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                        : '—';
+                    const text =
                       `${pnl >= 0 ? '🟢' : '🔴'} ${escapeHtml(holding.symbol)} PnL\n\n` +
-                      `💵 P&L: ${sign}${Math.abs(pnl).toFixed(4)} SOL`;
+                      `👤 Account: ${escapeHtml(name)}\n` +
+                      `💰 Holding: ${holding.amount.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${escapeHtml(holding.symbol)}\n` +
+                      `💵 P&L: ${sign}${Math.abs(pnl).toFixed(4)} SOL\n` +
+                      `📈 ROI: ${roi}   •   Multiple: ${mult}\n` +
+                      `🏦 Position Value: ${valueSol}\n` +
+                      `📊 Called at: ${entryMc}   •   Now: ${curMc}\n\n` +
+                      `🔗 ${holding.mint}`;
                     if (loadingId) await tg('deleteMessage', { chat_id: chatId!, message_id: loadingId }).catch(() => {});
-                    await tgSendPhotoBuffer(
-                      chatId!,
-                      buffer,
-                      caption,
-                      {
+                    await tg('sendMessage', {
+                      chat_id: chatId!,
+                      parse_mode: 'HTML',
+                      text,
+                      disable_web_page_preview: true,
+                      reply_markup: {
                         inline_keyboard: [
                           [{ text: '📊 Another Token', callback_data: 'pnl' }],
                           [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
                         ],
                       },
-                      'pnl.gif',
-                      'image/gif',
-                    );
+                    });
                   }
                 } catch (e) {
-                  console.error('pnl token card error:', e);
+                  console.error('pnl token summary error:', e);
                   await editOrSend(
                     chatId!,
                     loadingId,
-                    `❌ Couldn't Build PnL Card\n\nSomething went wrong while generating the card. Please try again in a moment.`,
+                    `❌ Couldn't Build PnL Summary\n\nSomething went wrong while generating the summary. Please try again in a moment.`,
                     { inline_keyboard: [[{ text: '🔙 Back to PnL', callback_data: 'pnl' }]] },
                   );
                 }

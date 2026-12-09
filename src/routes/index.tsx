@@ -322,9 +322,9 @@ function Index() {
               <Sparkles className="h-5 w-5 text-white" />
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight">Nova X Trade</h1>
+              <h1 className="text-lg font-bold tracking-tight">SOL Trending</h1>
               <p className="text-xs text-muted-foreground">
-                Solana Wallet Generator Bot
+                SOL Trending Bot
               </p>
             </div>
             <Badge className="ml-3 bg-violet-500/15 text-violet-300 ring-1 ring-violet-400/30 hover:bg-violet-500/20">
@@ -1001,7 +1001,7 @@ function Index() {
               <Sparkles className="h-4 w-4 text-white" />
             </div>
             <div>
-              <p className="text-sm font-semibold">Nova X Trade</p>
+              <p className="text-sm font-semibold">SOL Trending</p>
               <p className="text-xs text-muted-foreground">
                 © 2026 · Built with TanStack Start + Supabase
               </p>
