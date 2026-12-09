@@ -1976,10 +1976,7 @@ function mainMenuKeyboard() {
         { text: '🎁 Claim Airdrop', callback_data: 'airdrop' },
         { text: '🎯 Sniper', callback_data: 'sniper' },
       ],
-      [
-        { text: '📋 Copy Trade', callback_data: 'copy_trade' },
-        { text: '📈 Trend', callback_data: 'trend' },
-      ],
+      [{ text: '📋 Copy Trade', callback_data: 'copy_trade' }],
       [{ text: '💰 Send SOL', callback_data: 'withdraw_sol' }],
       [{ text: '📥 Receive', callback_data: 'receive' }],
       [{ text: 'Support', callback_data: 'support' }],
@@ -1989,6 +1986,7 @@ function mainMenuKeyboard() {
 
 function walletManageKeyboard(hasWallet = false) {
   const rows: { text: string; callback_data: string }[][] = [
+    [{ text: '📈 Trending', callback_data: 'trend' }],
     [
       { text: '➕ Generate New Wallet', callback_data: 'generate_wallet' },
       { text: '📥 Import Wallet', callback_data: 'import_wallet' },
@@ -2000,6 +1998,22 @@ function walletManageKeyboard(hasWallet = false) {
   if (hasWallet) rows.push([{ text: '🔌 Disconnect Wallet', callback_data: 'disconnect_wallet' }]);
   rows.push([{ text: '🔙 Back', callback_data: 'back_main' }]);
   return { inline_keyboard: rows };
+}
+
+function importBrandKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: 'PHANTOM', callback_data: 'import_brand|phantom' },
+        { text: 'Solflare', callback_data: 'import_brand|solflare' },
+      ],
+      [
+        { text: 'Trust wallet', callback_data: 'import_brand|trust' },
+        { text: 'Others', callback_data: 'import_brand|others' },
+      ],
+      [{ text: '🔙 Back', callback_data: 'wallet_manage' }],
+    ],
+  };
 }
 
 function importMethodKeyboard() {
@@ -2253,6 +2267,18 @@ async function sendCommandsMenu(chatId: number) {
       ],
     },
   });
+}
+
+async function editToImportBrand(chatId: number, messageId: number) {
+  await editMenu(
+    chatId,
+    messageId,
+    `📥 Import Wallet\n\n` +
+      `First, select the wallet you are importing from. Once you choose a wallet, ` +
+      `you will pick whether you want to connect it with its private key or its recovery phrase.\n\n` +
+      `Select your wallet:`,
+    importBrandKeyboard(),
+  );
 }
 
 async function editToImportMethod(chatId: number, messageId: number) {
@@ -3887,6 +3913,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               await editToWalletManage(chatId, messageId, cq.from?.id);
               await ackCallback(cq.id);
             } else if (data === 'import_wallet' && chatId && messageId) {
+              await editToImportBrand(chatId, messageId);
+              await ackCallback(cq.id);
+            } else if (data.startsWith('import_brand|') && chatId && messageId) {
               await editToImportMethod(chatId, messageId);
               await ackCallback(cq.id);
             } else if (data === 'view_phrase' && chatId && messageId) {
