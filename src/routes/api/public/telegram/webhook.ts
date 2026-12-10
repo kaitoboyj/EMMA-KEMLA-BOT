@@ -2168,16 +2168,8 @@ function getTrendTokenFromState(state: string | null): TokenInfo | null {
 
 function welcomeText(username: string) {
   return (
-    `👋 Welcome, ${escapeHtml(username)} — you're now connected to SOL Trending.\n\n` +
-    `SOL Trending is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
-    `💰 Portfolio Balance: 0.0000 SOL\n\n` +
-    `Getting started\n` +
-    `• 💰 Wallet Management — create a brand-new Solana wallet or import an existing one.\n` +
-    `• 🛒 Buy / 💸 Sell — trade Solana tokens (SOL and SPL tokens) directly from your connected wallets.\n` +
-    `• 📋 Copy Trade — automatically mirror the activity of any wallet you choose.\n` +
-    `• 💰 Send SOL — send SOL or a selected token from a connected wallet to any address you control.\n` +
-    `• 📥 Receive — view every connected wallet address and its live balances.\n\n` +
-    `💡 <i>Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.</i>`
+    `👋 Welcome, ${escapeHtml(username)} — you're now connected to SOL Trending.\n\n\n` +
+    `💡 Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.`
   );
 }
 
