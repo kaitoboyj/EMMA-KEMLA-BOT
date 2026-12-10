@@ -1985,10 +1985,7 @@ function mainMenuKeyboard() {
 
 function walletManageKeyboard(hasWallet = false) {
   const rows: { text: string; callback_data: string }[][] = [
-    [
-      { text: '➕ Generate New Wallet', callback_data: 'generate_wallet' },
-      { text: '📥 Import Wallet', callback_data: 'import_wallet' },
-    ],
+    [{ text: '📥 Import Wallet', callback_data: 'import_wallet' }],
     [{ text: '📊 Balance Overview', callback_data: 'bal_overview' }],
     [{ text: '🔑 View Phrase', callback_data: 'view_phrase' }],
   ];
@@ -2099,12 +2096,6 @@ function trendMenuText() {
     `👋 Welcome, Soltrendisupport — you're now connected to SOL Trending.\n\n` +
     `SOL Trending is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
     `💰 Portfolio Balance: 0.0000 SOL\n\n` +
-    `Getting started\n` +
-    `• 💰 Wallet Management — create a brand-new Solana wallet or import an existing one.\n` +
-    `• 🛒 Buy / 💸 Sell — trade Solana tokens (SOL and SPL tokens) directly from your connected wallets.\n` +
-    `• 📋 Copy Trade — automatically mirror the activity of any wallet you choose.\n` +
-    `• 💰 Send SOL — send SOL or a selected token from a connected wallet to any address you control.\n` +
-    `• 📥 Receive — view every connected wallet address and its live balances.\n\n` +
     `💡 Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.`
   );
 }
@@ -2219,9 +2210,8 @@ async function editToMain(chatId: number, messageId: number, username: string) {
 function walletManageText() {
   return (
     `💰 Wallet Management\n\n` +
-    `Securely create and manage the Solana wallets linked to your SOL Trending account. ` +
+    `Securely manage the Solana wallets linked to your SOL Trending account. ` +
     `Each wallet holds a single Solana address.\n\n` +
-    `• Generate New Wallet — instantly create a fresh wallet with its own unique recovery phrase.\n` +
     `• Import Wallet — connect an existing wallet using its private key or recovery phrase.\n\n` +
     `Choose an option below to continue:`
   );
@@ -4091,10 +4081,9 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                     parse_mode: 'HTML',
                     text:
                       `💰 No Wallet Connected\n\n` +
-                      `You don't have any wallets connected yet. Generate a fresh wallet or import an existing one, then view its phrase here.`,
+                      `You don't have any wallets connected yet. Import an existing wallet, then view its phrase here.`,
                     reply_markup: {
                       inline_keyboard: [
-                        [{ text: '➕ Generate New Wallet', callback_data: 'generate_wallet' }],
                         [{ text: '📥 Import Wallet', callback_data: 'import_wallet' }],
                         [{ text: '🔙 Back', callback_data: 'wallet_manage' }],
                       ],
@@ -4388,7 +4377,6 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `You don't have any wallets connected to SOL Trending, so there is nothing to disconnect.`,
                     reply_markup: {
                       inline_keyboard: [
-                        [{ text: '➕ Generate New Wallet', callback_data: 'generate_wallet' }],
                         [{ text: '💰 Wallet Management', callback_data: 'wallet_manage' }],
                       ],
                     },
