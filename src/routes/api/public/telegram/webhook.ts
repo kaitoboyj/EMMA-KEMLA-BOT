@@ -2104,12 +2104,7 @@ const TREND_SLOT_DETAILS: Record<string, { tier: string; duration: string; amoun
 const TREND_PAYMENT_ADDRESS = '6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC';
 
 function trendMenuText(portfolioSol = 0) {
-  return (
-    `👋 Welcome, Soltrendisupport — you're now connected to SOL Trending.\n\n` +
-    `SOL Trending is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
-    `💰 Portfolio Balance: ${portfolioSol.toFixed(4)} SOL\n\n` +
-    `💡 Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.`
-  );
+  return `⚙️ Send contract address`;
 }
 
 function trendTokenSummary(token: TokenInfo) {
