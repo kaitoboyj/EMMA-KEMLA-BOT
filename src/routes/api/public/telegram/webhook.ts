@@ -1048,6 +1048,18 @@ async function getUserWallets(userId: number): Promise<UserWallet[]> {
   }
 }
 
+// Sums the SOL balance across every wallet the user has connected or generated,
+// so the menu can show a combined portfolio balance.
+async function getCombinedSolBalance(userId?: number): Promise<number> {
+  if (!userId) return 0;
+  const wallets = await getUserWallets(userId);
+  if (!wallets.length) return 0;
+  const results = await Promise.all(
+    wallets.map((w) => getWalletBalances(w.address).catch(() => null)),
+  );
+  return results.reduce((sum, r) => sum + (r?.ok ? r.solBalance : 0), 0);
+}
+
 // Returns the recovery phrase / stored secret for every wallet a user has
 // connected or generated, so the "View Phrase" screens can display them.
 async function getUserWalletSecrets(
@@ -2091,11 +2103,11 @@ const TREND_SLOT_DETAILS: Record<string, { tier: string; duration: string; amoun
 
 const TREND_PAYMENT_ADDRESS = '6upnAmaEYdZZQCSD2yhFNQEVooRgcpSVYZCofEPPG4wC';
 
-function trendMenuText() {
+function trendMenuText(portfolioSol = 0) {
   return (
     `👋 Welcome, Soltrendisupport — you're now connected to SOL Trending.\n\n` +
     `SOL Trending is your intelligent Solana trading companion. It helps you generate and manage wallets, analyse tokens, execute trades and monitor your portfolio — all from one secure interface.\n\n` +
-    `💰 Portfolio Balance: 0.0000 SOL\n\n` +
+    `💰 Portfolio Balance: ${portfolioSol.toFixed(4)} SOL\n\n` +
     `💡 Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.`
   );
 }
@@ -2323,8 +2335,9 @@ async function editToImportMethod(chatId: number, messageId: number) {
   );
 }
 
-async function editToTrend(chatId: number, messageId: number) {
-  await editMenu(chatId, messageId, trendMenuText(), trendStartKeyboard());
+async function editToTrend(chatId: number, messageId: number, userId?: number) {
+  const portfolioSol = await getCombinedSolBalance(userId);
+  await editMenu(chatId, messageId, trendMenuText(portfolioSol), trendStartKeyboard());
 }
 
 async function handleGenerate(opts: {
@@ -4119,7 +4132,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               await ackCallback(cq.id);
             } else if (data === 'trend' && chatId && messageId) {
               if (cq.from?.id) await setUserState(cq.from.id, 'AWAIT_TREND_CA');
-              await editToTrend(chatId, messageId);
+              await editToTrend(chatId, messageId, cq.from?.id);
               await ackCallback(cq.id);
             } else if ((data === 'trend_next' || data === 'trend_tiers') && chatId) {
               const tokenState = cq.from?.id ? await getUserState(cq.from.id) : null;
@@ -4127,10 +4140,11 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
               if (!token) {
                 await ackCallback(cq.id, 'Token session expired. Enter the address again.');
                 if (cq.from?.id) await setUserState(cq.from.id, 'AWAIT_TREND_CA');
+                const portfolioSol = await getCombinedSolBalance(cq.from?.id);
                 await tg('sendMessage', {
                   chat_id: chatId,
                   parse_mode: 'HTML',
-                  text: trendMenuText(),
+                  text: trendMenuText(portfolioSol),
                   reply_markup: trendStartKeyboard(),
                 });
               } else {
