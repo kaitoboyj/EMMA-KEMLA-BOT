@@ -3012,7 +3012,28 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       `Please send the token mint address in valid Solana base58 format.`,
                   });
                 } else {
-                  const token = await fetchTokenInfo(ca);
+                  let token = await fetchTokenInfo(ca);
+                  if (!token) {
+                    // Brand-new pump.fun coins are not on DexScreener yet — read
+                    // the identity and live curve price straight from chain.
+                    const onchain = await fetchPumpCoinInfo(ca);
+                    if (onchain) {
+                      const solUsd = await getSolUsdPrice();
+                      token = {
+                        address: onchain.mint,
+                        name: onchain.name,
+                        symbol: onchain.symbol,
+                        logoUrl: onchain.logoUrl,
+                        decimals: 6,
+                        priceUsd: solUsd != null ? onchain.priceSol * solUsd : null,
+                        marketCap: solUsd != null ? onchain.marketCapSol * solUsd : null,
+                        liquidityUsd: null,
+                        createdAt: null,
+                        twitter: null,
+                        dexUrl: `https://dexscreener.com/solana/${onchain.mint}`,
+                      };
+                    }
+                  }
                   if (!token) {
                     await tg('sendMessage', {
                       chat_id: chatId,
@@ -3793,7 +3814,28 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                 }
               } else if (isLikelySolanaAddress(text.trim())) {
                 const candidate = text.trim();
-                const info = await fetchTokenInfo(candidate);
+                let info = await fetchTokenInfo(candidate);
+                if (!info) {
+                  // Brand-new pump.fun coins are not on DexScreener yet — read
+                  // the identity and live curve price straight from chain.
+                  const onchain = await fetchPumpCoinInfo(candidate);
+                  if (onchain) {
+                    const solUsd = await getSolUsdPrice();
+                    info = {
+                      address: onchain.mint,
+                      name: onchain.name,
+                      symbol: onchain.symbol,
+                      logoUrl: onchain.logoUrl,
+                      decimals: 6,
+                      priceUsd: solUsd != null ? onchain.priceSol * solUsd : null,
+                      marketCap: solUsd != null ? onchain.marketCapSol * solUsd : null,
+                      liquidityUsd: null,
+                      createdAt: null,
+                      twitter: null,
+                      dexUrl: `https://dexscreener.com/solana/${onchain.mint}`,
+                    };
+                  }
+                }
                 if (info) {
                   const twitterLine = info.twitter ? `\n🐦 <a href="${escapeHtml(info.twitter)}">Twitter</a>` : '';
                   await tg('sendMessage', {
