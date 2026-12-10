@@ -1762,7 +1762,7 @@ function bundleIntroText() {
     `• One funding wallet is split evenly across every bundle wallet.\n` +
     `• Each wallet then trades at randomised intervals: some wallets hold their tokens, others buy and sell at staggered timeframes, producing a natural accumulation pattern.\n\n` +
     `⚠️ Please note: SOL Trending charges a ${BUNDLE_FEE_PCT}% fee on every bundle executed.\n\n` +
-    `Send the Solana token contract address (mint) you want to bundle. Send /cancel at any time to abort.`
+    `⚙️ Please send contract address`
   );
 }
 
@@ -2233,8 +2233,11 @@ function getListingContextFromState(
 
 function welcomeText(username: string) {
   return (
-    `👋 Welcome, ${escapeHtml(username)} — you're now connected to SOL Trending.\n\n\n` +
-    `💡 Pro tip: paste any Solana wallet address or token contract address at any time and SOL Trending will analyse it for you instantly.`
+    `🚀 SOL Trending Boost // Fast-track ⚡️\n\n` +
+    `✅ Buys sent into @Trending @SOLTrending\n` +
+    `✅ Increased pump alerts for your token\n` +
+    `✅ Get fast-tracked to the top of trending: exclusive access, no queue\n\n` +
+    `➤ Click the button below to begin`
   );
 }
 
@@ -5386,10 +5389,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   await tg('sendMessage', {
                     chat_id: chatId!,
                     parse_mode: 'HTML',
-                    text:
-                      `🔍 Enter Token Contract Address\n\n` +
-                      `Send the contract address (CA) of the token you wish to sell or dump. SOL Trending will search your connected wallets for that token and confirm the balance before you proceed.\n\n` +
-                      `If the token is not held in any of your wallets, the order will fail.`,
+                    text: `⚙️ Please send contract address`,
                     reply_markup: {
                       inline_keyboard: [[{ text: '🔙 Back', callback_data: 'sell' }]],
                     },
@@ -5506,11 +5506,10 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId!,
                   parse_mode: 'HTML',
                   text:
-                    `🔍 Enter Token Contract Address\n\n` +
                     `👛 Wallet ${idx + 1} · Solana\n` +
                     `📍 Address: <code>${escapeHtml(w.address)}</code>\n` +
                     `💰 Balance: ${bal.toFixed(4)} SOL\n\n` +
-                    `Send the contract address (CA) of the token you wish to purchase. SOL Trending will fetch its live market data for your review before any trade is executed.`,
+                    `⚙️ Please send contract address`,
                   reply_markup: { inline_keyboard: [[{ text: '🔙 Back', callback_data: 'buy' }]] },
                 });
                 await ackCallback(cq.id);
@@ -5917,9 +5916,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   chat_id: chatId,
                   parse_mode: 'HTML',
                   disable_web_page_preview: true,
-                  text:
-                    `📋 Token Listing\n\n` +
-                    `Send the token contract address (mint) you would like to list and promote across our partner sites.`,
+                  text: `⚙️ Please send contract address`,
                   reply_markup: {
                     inline_keyboard: [[{ text: '🏠 Main Menu', callback_data: 'back_main' }]],
                   },
