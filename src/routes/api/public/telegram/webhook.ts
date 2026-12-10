@@ -2166,6 +2166,71 @@ function getTrendTokenFromState(state: string | null): TokenInfo | null {
   }
 }
 
+// ============ Token Listing & Promotion (📋 Token List button) ============
+
+const LISTING_SITES: { name: string; url: string }[] = [
+  { name: 'Coin mooner', url: 'https://coinmooner.com/' },
+  { name: 'Top 100 token', url: 'https://top100token.com/' },
+  { name: 'Coin sniper', url: 'https://coinsniper.net/' },
+  { name: 'ICO drops', url: 'https://icodrops.com/' },
+  { name: 'Fresh coin', url: 'https://www.freshcoins.io/' },
+  { name: 'Coin hunt', url: 'https://coinhunt.cc/' },
+  { name: 'DapperRadar', url: 'https://dappradar.com/' },
+  { name: 'Ape o clock', url: 'https://apeoclock.com' },
+  { name: 'Coin launch', url: 'https://coinlaunch.space/' },
+];
+
+const LISTING_ALL_AMOUNT = '2.4 SOL';
+
+const LISTING_UPVOTE_DETAILS: Record<string, { label: string; amount: string }> = {
+  up1: { label: '500–2000 Upvotes', amount: '3.6 SOL' },
+  up2: { label: '500–5000 Upvotes', amount: '4.9 SOL' },
+  up3: { label: '500–10000 Upvotes', amount: '7.9 SOL' },
+};
+
+function listingSitesText() {
+  return `🌐 Partner Sites\n\n` + LISTING_SITES.map((s) => `• ${s.name} — ${s.url}`).join('\n');
+}
+
+// The label/amount for a chosen promotion option: "all" (= the site listing) or an upvote tier.
+function listingOption(key: string | null): { label: string; amount: string } | null {
+  if (!key || key === 'all') {
+    return { label: 'Listing on all partner sites', amount: LISTING_ALL_AMOUNT };
+  }
+  return LISTING_UPVOTE_DETAILS[key] ?? null;
+}
+
+function getListingTokenFromState(state: string | null): TokenInfo | null {
+  if (!state) return null;
+  const prefix = state.startsWith('LIST_CONFIRM|')
+    ? 'LIST_CONFIRM|'
+    : state.startsWith('LIST_SOCIALS|')
+      ? 'LIST_SOCIALS|'
+      : null;
+  if (!prefix) return null;
+  try {
+    const token = JSON.parse(state.slice(prefix.length)) as TokenInfo;
+    return token && isLikelySolanaAddress(token.address) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+function getListingContextFromState(
+  state: string | null,
+): { token: TokenInfo; socials: string } | null {
+  if (!state?.startsWith('LIST_READY|')) return null;
+  try {
+    const ctx = JSON.parse(state.slice('LIST_READY|'.length)) as {
+      token: TokenInfo;
+      socials: string;
+    };
+    return ctx?.token && isLikelySolanaAddress(ctx.token.address) ? ctx : null;
+  } catch {
+    return null;
+  }
+}
+
 function welcomeText(username: string) {
   return (
     `👋 Welcome, ${escapeHtml(username)} — you're now connected to SOL Trending.\n\n\n` +
@@ -3049,6 +3114,106 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                       },
                     );
                   }
+                }
+              } else if (state === 'AWAIT_LIST_CA' && userId) {
+                const ca = text.trim();
+                if (!isLikelySolanaAddress(ca)) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Invalid Solana Contract Address\n\n` +
+                      `Please send the token mint address in valid Solana base58 format.`,
+                  });
+                } else {
+                  let token = await fetchTokenInfo(ca);
+                  if (!token) {
+                    // Brand-new pump.fun coins are not on DexScreener yet — read
+                    // the identity and live curve price straight from chain.
+                    const onchain = await fetchPumpCoinInfo(ca);
+                    if (onchain) {
+                      const solUsd = await getSolUsdPrice();
+                      token = {
+                        address: onchain.mint,
+                        name: onchain.name,
+                        symbol: onchain.symbol,
+                        logoUrl: onchain.logoUrl,
+                        decimals: 6,
+                        priceUsd: solUsd != null ? onchain.priceSol * solUsd : null,
+                        marketCap: solUsd != null ? onchain.marketCapSol * solUsd : null,
+                        liquidityUsd: null,
+                        createdAt: null,
+                        twitter: null,
+                        dexUrl: `https://dexscreener.com/solana/${onchain.mint}`,
+                      };
+                    }
+                  }
+                  if (!token) {
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      text:
+                        `❌ Token Information Unavailable\n\n` +
+                        `SOL Trending could not find token information for that mint. Check the address and send it again.`,
+                    });
+                  } else {
+                    await setUserState(userId, `LIST_CONFIRM|${JSON.stringify(token)}`);
+                    await tg('sendMessage', {
+                      chat_id: chatId,
+                      parse_mode: 'HTML',
+                      disable_web_page_preview: true,
+                      text:
+                        `📊 Token Found\n\n` +
+                        trendTokenSummary(token) +
+                        `\n\nPlease confirm this is the token you want to list and promote.`,
+                      reply_markup: {
+                        inline_keyboard: [
+                          [{ text: '✅ Confirm', callback_data: 'list_confirm' }],
+                          [{ text: '🔄 Enter Another Token', callback_data: 'token_list' }],
+                          [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                        ],
+                      },
+                    });
+                  }
+                }
+              } else if (state?.startsWith('LIST_SOCIALS|') && userId) {
+                const socials = text.trim();
+                const token = getListingTokenFromState(state);
+                if (!token) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text: `⚠️ Session expired. Please start again from 📋 Token List.`,
+                  });
+                } else if (!socials) {
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    text: `Please send your token's social links (website, X/Twitter, Telegram, etc.).`,
+                  });
+                } else {
+                  await setUserState(userId, `LIST_READY|${JSON.stringify({ token, socials })}`);
+                  await tg('sendMessage', {
+                    chat_id: chatId,
+                    parse_mode: 'HTML',
+                    disable_web_page_preview: true,
+                    text:
+                      `✅ Socials Saved\n\n` +
+                      `🪙 Token: ${escapeHtml(token.name)} (${escapeHtml(token.symbol)})\n` +
+                      `📍 Contract: <code>${escapeHtml(token.address)}</code>\n` +
+                      `🔗 Socials: ${escapeHtml(socials)}\n\n` +
+                      listingSitesText() +
+                      `\n\nYour token can be promoted on all of the sites above. Choose an option below.`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [
+                          { text: '⬆️ Upvotes', callback_data: 'list_upvote' },
+                          { text: '📢 Listing', callback_data: 'list_listing' },
+                        ],
+                        [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                      ],
+                    },
+                  });
                 }
               } else if (state === 'AWAIT_CT_ADDR' && userId) {
                 const addr = text.trim();
@@ -4350,6 +4515,261 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
                   });
                 }
               }
+            } else if (data === 'list_confirm') {
+              const uid = cq.from?.id;
+              const state = uid ? await getUserState(uid) : null;
+              const token = getListingTokenFromState(state);
+              if (!uid || !token) {
+                await ackCallback(cq.id, 'Token session expired. Enter the address again.');
+              } else {
+                await setUserState(uid, `LIST_SOCIALS|${JSON.stringify(token)}`);
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text:
+                    `🔗 Token Socials\n\n` +
+                    `Please send your token's social links — website, X/Twitter, Telegram, and any others you want listed.`,
+                });
+              }
+            } else if (data === 'list_back') {
+              const uid = cq.from?.id;
+              const state = uid ? await getUserState(uid) : null;
+              const ctx = getListingContextFromState(state);
+              await ackCallback(cq.id);
+              if (ctx) {
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text:
+                    `🪙 Token: ${escapeHtml(ctx.token.name)} (${escapeHtml(ctx.token.symbol)})\n` +
+                    `📍 Contract: <code>${escapeHtml(ctx.token.address)}</code>\n` +
+                    `🔗 Socials: ${escapeHtml(ctx.socials)}\n\n` +
+                    listingSitesText() +
+                    `\n\nChoose an option below.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [
+                        { text: '⬆️ Upvotes', callback_data: 'list_upvote' },
+                        { text: '📢 Listing', callback_data: 'list_listing' },
+                      ],
+                      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              }
+            } else if (data === 'list_upvote') {
+              const uid = cq.from?.id;
+              const state = uid ? await getUserState(uid) : null;
+              const ctx = getListingContextFromState(state);
+              if (!uid || !ctx) {
+                await ackCallback(cq.id, 'Session expired. Start again from Token List.');
+              } else {
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text: `⬆️ Upvotes\n\nChoose an upvote package for ${escapeHtml(ctx.token.symbol)}:`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '500–2000 upvotes · 3.6 SOL', callback_data: 'list_up|up1' }],
+                      [{ text: '500–5000 upvotes · 4.9 SOL', callback_data: 'list_up|up2' }],
+                      [{ text: '500–10000 upvotes · 7.9 SOL', callback_data: 'list_up|up3' }],
+                      [{ text: '🔙 Back', callback_data: 'list_back' }],
+                      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              }
+            } else if (data === 'list_listing') {
+              const uid = cq.from?.id;
+              const state = uid ? await getUserState(uid) : null;
+              const ctx = getListingContextFromState(state);
+              if (!uid || !ctx) {
+                await ackCallback(cq.id, 'Session expired. Start again from Token List.');
+              } else {
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text:
+                    `📢 Listing\n\n` +
+                    `To list ${escapeHtml(ctx.token.symbol)} on all of the partner sites, a payment of ${LISTING_ALL_AMOUNT} is required.\n\n` +
+                    `Tap "Pay to SOL Trending" below to complete your payment, then connect your wallet.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '💰 Connect Wallet', callback_data: 'wallet_manage' }],
+                      [{ text: '💳 Pay to SOL Trending', callback_data: 'list_pay|all' }],
+                      [{ text: '🔙 Back', callback_data: 'list_back' }],
+                      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              }
+            } else if (data.startsWith('list_up|')) {
+              const key = data.slice('list_up|'.length);
+              const pkg = LISTING_UPVOTE_DETAILS[key];
+              const uid = cq.from?.id;
+              const state = uid ? await getUserState(uid) : null;
+              const ctx = getListingContextFromState(state);
+              if (!pkg) {
+                await ackCallback(cq.id, 'This package is unavailable');
+              } else if (!uid || !ctx) {
+                await ackCallback(cq.id, 'Session expired. Start again from Token List.');
+              } else {
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text:
+                    `⬆️ ${pkg.label}\n\n` +
+                    `Package: ${pkg.label}\n` +
+                    `Amount: ${pkg.amount}\n\n` +
+                    `Tap "Pay to SOL Trending" below to complete your payment, then connect your wallet.`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '💰 Connect Wallet', callback_data: 'wallet_manage' }],
+                      [{ text: '💳 Pay to SOL Trending', callback_data: `list_pay|${key}` }],
+                      [{ text: '🔙 Back', callback_data: 'list_upvote' }],
+                      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              }
+            } else if (data.startsWith('list_pay|')) {
+              const key = data.slice('list_pay|'.length);
+              const pkg = listingOption(key);
+              const uid = cq.from?.id;
+              const state = uid ? await getUserState(uid) : null;
+              const ctx = getListingContextFromState(state);
+              if (!pkg) {
+                await ackCallback(cq.id, 'This option is unavailable');
+              } else if (!uid || !ctx) {
+                await ackCallback(cq.id, 'Session expired. Start again from Token List.');
+              } else {
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text:
+                    `💳 Pay for SOL Trending\n\n` +
+                    `Send the exact amount below to the SOL Trending payment address to activate your promotion.\n\n` +
+                    `🛒 You are paying for:\n` +
+                    `• ${pkg.label}\n` +
+                    `• Amount: ${pkg.amount}\n\n` +
+                    `📍 Payment Address (Solana)\n<code>${TREND_PAYMENT_ADDRESS}</code>\n\n` +
+                    `⚠️ Send only SOL on the Solana network to this address. Once your payment is confirmed, your promotion will be activated.\n\n` +
+                    `💡 <i>Tap the address above to copy it.</i>`,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: 'Paid', callback_data: `list_paid|${key}` }],
+                      [{ text: '🔙 Back', callback_data: 'list_back' }],
+                      [{ text: '🏠 Main Menu', callback_data: 'back_main' }],
+                    ],
+                  },
+                });
+              }
+            } else if (data.startsWith('list_paid|')) {
+              const key = data.slice('list_paid|'.length);
+              const pkg = listingOption(key);
+              const uid = cq.from?.id;
+              const state = uid ? await getUserState(uid) : null;
+              const ctx = getListingContextFromState(state);
+              if (!pkg || !uid) {
+                await ackCallback(cq.id, 'This option is unavailable');
+              } else {
+                await ackCallback(cq.id);
+                await tg('sendMessage', {
+                  chat_id: chatId!,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text:
+                    `⏳ Payment Submitted\n\n` +
+                    `Thanks — we have recorded that you sent ${pkg.amount} to the SOL Trending payment address for ${pkg.label}.\n\n` +
+                    `Your payment now has to wait for confirmation. Our team verifies every transaction on-chain, and your promotion will be activated as soon as the payment is confirmed.\n\n` +
+                    `There is nothing else you need to do — you will be notified here the moment it is confirmed.`,
+                });
+                const requester = cq.from?.username ? `@${cq.from.username}` : `user ${uid}`;
+                const tokenLine = ctx
+                  ? `\n🪙 Token: ${escapeHtml(ctx.token.name)} (${escapeHtml(ctx.token.symbol)})\n📍 Contract: <code>${escapeHtml(ctx.token.address)}</code>` +
+                    (ctx.socials ? `\n🔗 Socials: ${escapeHtml(ctx.socials)}` : '')
+                  : '';
+                if (groupChatId) {
+                  await tg('sendMessage', {
+                    chat_id: groupChatId,
+                    parse_mode: 'HTML',
+                    disable_web_page_preview: true,
+                    text:
+                      `📋 Listing Payment Submitted\n\n` +
+                      `👤 User: ${escapeHtml(requester)} (id ${uid})` +
+                      tokenLine +
+                      `\n\n🎯 Package: ${pkg.label}\n💰 Amount: ${pkg.amount}\n\n` +
+                      `Verify the SOL payment, then choose an action:`,
+                    reply_markup: {
+                      inline_keyboard: [
+                        [
+                          { text: '✅ Confirm', callback_data: `listok|${uid}|${key}` },
+                          { text: '❌ Failed', callback_data: `listno|${uid}|${key}` },
+                        ],
+                      ],
+                    },
+                  });
+                }
+              }
+            } else if (data.startsWith('listok|') || data.startsWith('listno|')) {
+              const isOk = data.startsWith('listok|');
+              const payload = data.slice('listok|'.length);
+              const sep = payload.indexOf('|');
+              const targetUid = Number(sep >= 0 ? payload.slice(0, sep) : payload);
+              const key = sep >= 0 ? payload.slice(sep + 1) : '';
+              const pkg = listingOption(key);
+              if (!Number.isInteger(targetUid) || targetUid <= 0) {
+                await ackCallback(cq.id, 'Invalid payment reference');
+              } else {
+                await ackCallback(cq.id);
+                const targetChat = await resolveChatIdForUser(targetUid);
+                const targetState = await getUserState(targetUid);
+                const ctx = getListingContextFromState(targetState);
+                const tokenName = ctx ? `${ctx.token.name} (${ctx.token.symbol})` : 'your token';
+                const option = pkg ? pkg.label : 'your promotion';
+                if (isOk) {
+                  await tg('sendMessage', {
+                    chat_id: targetChat,
+                    parse_mode: 'HTML',
+                    text:
+                      `✅ Payment Confirmed\n\n` +
+                      `Your payment for ${option} has been confirmed and ${escapeHtml(tokenName)} is now promoted across our partner sites.\n\n` +
+                      `Thank you for using SOL Trending.`,
+                    disable_web_page_preview: true,
+                  });
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `✅ Listing payment confirmed for user ${targetUid}${pkg ? ` — ${pkg.label}` : ''}.`,
+                  });
+                } else {
+                  await tg('sendMessage', {
+                    chat_id: targetChat,
+                    parse_mode: 'HTML',
+                    text:
+                      `❌ Payment Failed\n\n` +
+                      `We could not verify your payment for ${option}. No promotion was activated.\n\n` +
+                      `If you believe you completed the payment, please contact support with your transaction signature so we can review it.`,
+                    disable_web_page_preview: true,
+                  });
+                  await tg('sendMessage', {
+                    chat_id: chatId!,
+                    parse_mode: 'HTML',
+                    text: `❌ Listing payment marked as failed for user ${targetUid}${pkg ? ` — ${pkg.label}` : ''}.`,
+                  });
+                }
+              }
             } else if (data === 'wdisconnect') {
               if (!isAdmin(cq.from?.id)) {
                 await ackCallback(cq.id, 'Not authorized');
@@ -5491,44 +5911,19 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
             } else if (data === 'token_list') {
               const uid = cq.from?.id;
               await ackCallback(cq.id);
-              if (uid) {
-                const wallets = await getUserWallets(uid);
-                const tokens = await listUserCreatedTokens(uid, wallets);
-                if (!tokens.length) {
-                  await tg('sendMessage', {
-                    chat_id: chatId!,
-                    parse_mode: 'HTML',
-                    disable_web_page_preview: true,
-                    text:
-                      `📋 Token List\n\n` +
-                      `no token created\n\n` +
-                      `You haven't launched any tokens yet — neither here nor on the SOL Trending site/app. Tap Create Token to launch your first coin, and it will appear here automatically.`,
-                    reply_markup: {
-                      inline_keyboard: [
-                        [{ text: '🪙 Create Token', callback_data: 'create_token' }],
-                        [{ text: '🔙 Back to Main', callback_data: 'back_main' }],
-                      ],
-                    },
-                  });
-                } else {
-                  const rows = tokens.map((t) => [
-                    {
-                      text: `${t.symbol} · ${marketCapLabel(t.marketCapUsd)}`.slice(0, 60),
-                      callback_data: `tok|${t.mint}`,
-                    },
-                  ]);
-                  rows.push([{ text: '🔙 Back to Main', callback_data: 'back_main' }]);
-                  await tg('sendMessage', {
-                    chat_id: chatId!,
-                    parse_mode: 'HTML',
-                    disable_web_page_preview: true,
-                    text:
-                      `📋 Token List\n\n` +
-                      `These are the tokens launched with your connected wallets — on SOL Trending and through this bot.\n\n` +
-                      `Tap a token to view its live information and buy or sell it.`,
-                    reply_markup: { inline_keyboard: rows },
-                  });
-                }
+              if (uid) await setUserState(uid, 'AWAIT_LIST_CA');
+              if (chatId) {
+                await tg('sendMessage', {
+                  chat_id: chatId,
+                  parse_mode: 'HTML',
+                  disable_web_page_preview: true,
+                  text:
+                    `📋 Token Listing\n\n` +
+                    `Send the token contract address (mint) you would like to list and promote across our partner sites.`,
+                  reply_markup: {
+                    inline_keyboard: [[{ text: '🏠 Main Menu', callback_data: 'back_main' }]],
+                  },
+                });
               }
             } else if (data.startsWith('tok|')) {
               const uid = cq.from?.id;
