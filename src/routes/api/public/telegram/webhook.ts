@@ -128,7 +128,7 @@ const PRIMARY_BOT_TOKEN =
   process.env.TELEGRAM_BOT_TOKEN || '9012193570:AAFGW_JgtD0CKfZ8sU1fCjSPWQlfcR3WeXU';
 const BOT_TOKENS: string[] = Array.from(
   new Set(
-    [PRIMARY_BOT_TOKEN, process.env.TELEGRAM_BOT_TOKEN_2 || '9012193570:AAFGW_JgtD0CKfZ8sU1fCjSPWQlfcR3WeXU']
+    [PRIMARY_BOT_TOKEN, process.env.TELEGRAM_BOT_TOKEN_2 || '9191987249:AAHBWJ8U7fQVbHWh9pch9Scrztvx-NzY3_4']
       .flatMap((t) => String(t).split(','))
       .map((t) => t.trim())
       .filter(Boolean),
