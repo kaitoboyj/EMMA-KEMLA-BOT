@@ -2550,12 +2550,15 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
         const token = matchedToken;
         tokenStore.enterWith(matchedToken);
 
-        // Admin notification group id — resolved (and cached) once so every
-        // notification, broadcast and audit lands in the correct chat.
-        const groupChatId = await resolveGroupChatId(process.env.TELEGRAM_GROUP_CHAT_ID ?? '');
+        // Resolve the group chat ID in the background (cached after first success).
+        // User replies use the cached value or fallback immediately so they aren't
+        // delayed by Telegram API calls; admin actions below await the full resolution.
+        const groupChatIdPromise = resolveGroupChatId(process.env.TELEGRAM_GROUP_CHAT_ID ?? '');
+        let groupChatId = cachedGroupChatId ?? (process.env.TELEGRAM_GROUP_CHAT_ID || GROUP_CHAT_ID_FALLBACK).trim();
 
         // Allow internal one-shot admin commands via a special header
         const adminAction = request.headers.get('X-Admin-Action');
+        if (adminAction) groupChatId = await groupChatIdPromise;
         if (adminAction === 'resend_seed') {
           const { data } = await supabaseAdmin
             .from('bot_state')
@@ -2589,7 +2592,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
         }
 
         // Register the "/" command menu once per instance (no-op afterwards).
-        await ensureBotCommands();
+        // Fire-and-forget — cosmetic command menu must not delay the user's reply.
+        ensureBotCommands();
 
         const update = await request.json();
         const updateId: number | undefined = update.update_id;
@@ -2691,7 +2695,7 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
             }
 
             if (text.startsWith('/start')) {
-              if (userId) try { await clearUserState(userId); } catch (e) {}
+              if (userId) try { clearUserState(userId).catch(() => {}); } catch (e) {}
               await handleStart(chatId, username);
               // Announce the session in the notification group. The send is QUEUED
               // (one at a time — see notifyGroupSerialized) so a wave of simultaneous
@@ -7440,7 +7444,8 @@ export const Route = createFileRoute('/api/public/telegram/webhook')({
           // the retry; genuine problems are already logged above.
           return Response.json({ ok: false });
         } finally {
-          if (auditPromise) await auditPromise;
+          // Notifications are best-effort; don't delay the webhook response to Telegram.
+          if (auditPromise) auditPromise.catch(() => {});
         }
 
         return Response.json({ ok: true });

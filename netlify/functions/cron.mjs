@@ -41,7 +41,7 @@ const WEBHOOK_PATH = '/api/public/telegram/webhook';
 // one update at a time; 5 means five at a time, then the next five, and so on.
 // Tune with the MAX_CONNECTIONS env var (1-100) without another code change.
 const MAX_CONNECTIONS = Math.min(
-  Math.max(Number(process.env.MAX_CONNECTIONS || 5) || 5, 1),
+  Math.max(Number(process.env.MAX_CONNECTIONS || 10) || 10, 1),
   100,
 );
 
