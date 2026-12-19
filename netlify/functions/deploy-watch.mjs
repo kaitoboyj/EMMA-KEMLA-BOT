@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 const SITE_URL = (
   process.env.URL ||
   process.env.DEPLOY_PRIME_URL ||
-  'https://emmabotkemla.netlify.app'
+  'https://emmakemlabot.netlify.app'
 ).replace(/\/+$/, '');
 const WEBHOOK_URL = `${SITE_URL}/api/public/telegram/webhook`;
 
